@@ -3,6 +3,8 @@
 const Truss=(()=>{
   const materials={
     deck:{name:'路面',E:280,limit:15,cost:22,length:1.12,col:'#425463'},
+    box:{name:'箱梁',E:620,limit:44,cost:46,length:1.12,col:'#2673a7'},
+    prestress:{name:'预应力',E:540,limit:38,cost:62,length:1.12,col:'#a86532'},
     wood:{name:'木梁',E:159,limit:9.6,cost:12,length:2.25,col:'#d7823c'},
     iron:{name:'钢梁',E:320,limit:21,cost:24,length:3.61,col:'#438bb8'},
     rope:{name:'钢索',E:195,limit:14,cost:10,length:9,col:'#644fa1'},
@@ -11,7 +13,7 @@ const Truss=(()=>{
     pier:{name:'桥墩',E:680,limit:52,cost:32,length:5,col:'#c6c9bf'}
   }
   // Half-cell arch stations and 1/4096-cell vertical precision. Pairs of ids
-  // remain exact integers below 2^53 (the largest playable span is twelve cells).
+  // remain exact below 2^53. The 24-cell sites use x indices 0–48 of 64.
   const quantize=y=>Math.round(y*4096)/4096
   const id=([x,y])=>(Math.round(y*4096)+32768)*64+Math.round(x*2)
   const key=([a,b])=>Math.max(id(a),id(b))*8388608+Math.min(id(a),id(b))
@@ -29,9 +31,10 @@ const Truss=(()=>{
     if(b==null)return t>.300001?Infinity:a
     return a+t*(b-a)
   }
-  function pave(l,from=0,to=l.span){
+  const isDeck=m=>m==='deck'||m==='box'||m==='prestress'
+  function pave(l,from=0,to=l.span,material='deck'){
     const lo=Math.min(from,to),hi=Math.max(from,to)
-    return Array.from({length:hi-lo},(_,i)=>[deck(l,lo+i),deck(l,lo+i+1),'deck'])
+    return Array.from({length:hi-lo},(_,i)=>[deck(l,lo+i),deck(l,lo+i+1),material])
   }
   const heights=[.75,1,1.5,2,2.5,3]
   // One draw gesture creates a continuous parabolic rib, including its vertical
@@ -74,7 +77,7 @@ const Truss=(()=>{
   }
   function pieces(l,[a,b,m,h]){
     if(m==='arch')return arch(l,a,b,h)
-    if(m==='deck')return pave(l,a[0],b[0])
+    if(isDeck(m))return pave(l,a[0],b[0],m)
     return [[a,b,m]]
   }
   const same=(p,q)=>id(p)===id(q)
@@ -132,12 +135,14 @@ const Truss=(()=>{
     const prop=materials[m]
     if(!prop||!l.tools.includes(m))return {err:'当前工地没有这项材料'}
     if(same(a,b))return {err:'请选择另一个节点'}
-    const isDeck=onRoad(l,a)&&onRoad(l,b)
-    if(m==='deck'&&!isDeck)return {err:'沿路面虚线连点，桥面会自动顺着坡度铺设'}
+    const alongRoad=onRoad(l,a)&&onRoad(l,b)
+    if(isDeck(m)&&!alongRoad)return {err:'沿路面虚线连点，桥面会自动顺着坡度铺设'}
     if(m==='pier'&&a[0]!==b[0])return {err:'立柱要竖直架设，点岩基也能一键建墩'}
     if(m==='arch'&&(Math.abs(a[0]-b[0])<2||!heights.includes(h??l.rise??1.5)))return {err:'请选择相距至少两格的拱脚'}
-    if(isDeck&&m!=='deck'&&m!=='arch'&&Math.abs(a[0]-b[0])===1)
-      return {err:l.tools.includes('deck')?'路面请选「路面」，沿虚线铺设':'这里已铺路面，试试连接斜梁'}
+    if(alongRoad&&!isDeck(m)&&m!=='arch'&&Math.abs(a[0]-b[0])===1){
+      const tool=l.tools.find(isDeck)
+      return {err:tool?'路面请选「'+materials[tool].name+'」，沿虚线铺设':'这里已铺路面，试试连接斜梁'}
+    }
     const parts=pieces(l,instruction)
     if(!parts.length)return {err:'请用两个整格节点作拱脚'}
     for(const bar of parts){
@@ -154,7 +159,7 @@ const Truss=(()=>{
     for(const part of parts){
       const i=draft.findIndex(y=>pair(y,part))
       if(i<0)draft.push(part)
-      else if(draft[i][2]==='deck'&&m!=='deck')return {err:'请保留路面，换一个连接点'}
+      else if(isDeck(draft[i][2])&&!isDeck(m))return {err:'请保留路面，换一个连接点'}
       else if(draft[i][2]==='arch'&&m!=='arch')return {err:'要改拱肋，请连接它的两个拱脚'}
       else if(draft[i][2]==='post'&&m==='pier')continue
       else draft[i]=part
@@ -171,9 +176,17 @@ const Truss=(()=>{
   function guide(l,bars){
     const exists=b=>bars.some(a=>matches(a,b)||a.shaft&&b[2]==='pier'&&pair(a.shaft,b))
     if(!l.steps)return l.solution.find(b=>!exists(b))
-    const roadGap=pave(l).filter(b=>!exists(b))
-    if(roadGap.length&&l.tools.includes('deck'))return [roadGap[0][0],roadGap.at(-1)[1],'deck']
-    const next=l.steps.find(action=>pieces(l,action).some(b=>!exists(b)))
+    // A repair may overwrite a previous upgrade. Assign each missing panel
+    // to its LAST matching stroke, then replay the required strokes in order.
+    const gaps=l.solution.filter(b=>isDeck(b[2])&&!exists(b))
+    if(gaps.length&&l.tools.includes('deck')&&l.solution.every(b=>!isDeck(b[2])||b[2]==='deck'))
+      return [gaps[0][0],gaps.at(-1)[1],'deck']
+    const repairs=new Set()
+    for(const [[a],[b],m] of gaps){
+      const x=Math.min(a,b)
+      repairs.add(l.steps.findLast(([[u],[v],t])=>t===m&&Math.min(u,v)<=x&&x<Math.max(u,v)))
+    }
+    const next=l.steps.find(action=>isDeck(action[2])?repairs.has(action):pieces(l,action).some(b=>!exists(b)))
     if(next)return next
     const first=l.solution.find(b=>!exists(b))
     if(!first)return
@@ -217,10 +230,10 @@ const Truss=(()=>{
     const active=bars.map(([a,b,m])=>{
       const l=len([a,b]),x=(b[0]-a[0])/l,y=(b[1]-a[1])/l
       const ia=add(a),ib=add(b)
-      const prop=materials[m],limit=prop.limit*(m==='deck'?(level.deckStrength||1):1)
+      const prop=materials[m],limit=prop.limit*(isDeck(m)?(level.deckStrength||1):1)
       return {dir:[-x,-y,x,y],idx:[ia,ia<0?-1:ia+1,ib,ib<0?-1:ib+1],k:prop.E/l,len:l,limit,m}
     })
-    const decks=Array.from({length:level.span},(_,x)=>bars.findIndex(([a,b,m])=>m==='deck'&&Math.min(a[0],b[0])===x))
+    const decks=Array.from({length:level.span},(_,x)=>bars.findIndex(([a,b,m])=>isDeck(m)&&Math.min(a[0],b[0])===x))
     function solver(off){
       let s=[...off].join(',')
       if(solvers.has(s))return solvers.get(s)
@@ -254,7 +267,7 @@ const Truss=(()=>{
           const force=dir.reduce((v,q,j)=>v+q*(idx[j]<0?0:u[idx[j]]),0)*k
           if(m==='rope'&&force<-.0001&&!off.has(b)){off.add(b);change=true}
           forces[b]=off.has(b)?0:force
-          const buckle=force<0&&m!=='deck'?1+Math.max(0,len-1.35)*(m==='wood'?.37:.17):1
+          const buckle=force<0&&!isDeck(m)?1+Math.max(0,len-1.35)*(m==='wood'?.37:.17):1
           ratios[b]=Math.abs(forces[b])*buckle/limit
         })
         if(!change)break
@@ -275,7 +288,7 @@ const Truss=(()=>{
     return l.vehicles.flatMap((weight,i)=>[[x+.46-i*l.gap,weight*.36],[x-.25-i*l.gap,weight*.32],[x-.5-i*l.gap,weight*.32]])
   }
   function benchmark(l,bars){
-    if(l.road||bars.some(b=>b[2]==='arch'||b[2]==='pier')){
+    if(l.road||bars.some(b=>b[2]==='arch'||b[2]==='pier'||b[2]==='box'||b[2]==='prestress')){
       // The axial pre-check omits bending. The frame solver owns these sites.
       const frames=typeof Dynamics!=='undefined'?Dynamics:typeof module!=='undefined'?require('./dynamics'):null
       if(frames)return {...frames.benchmark(l,bars),cost:total(bars)}
@@ -289,6 +302,6 @@ const Truss=(()=>{
     }
     return {pass:peak<=1&&total(bars)<=l.budget,peak:+peak.toFixed(3),critical,sag:+sag.toFixed(3),cost:total(bars)}
   }
-  return {materials,id,key,len,cost,total,prepare,axles,benchmark,road,deck,floor,bed,pave,arch,heights,propose,pieces,guide,remove,onRoad,underground}
+  return {materials,id,key,len,cost,total,prepare,axles,benchmark,road,deck,floor,bed,isDeck,pave,arch,heights,propose,pieces,guide,remove,onRoad,underground}
 })()
 if(typeof module!=='undefined')module.exports=Truss

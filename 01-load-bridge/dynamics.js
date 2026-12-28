@@ -3,13 +3,15 @@
 'use strict'
 const Dynamics=(()=>{
   const T=typeof module!=='undefined'&&module.exports?require('./truss.js'):Truss
-  const G=9.80665/3, gain=48, maxSag=.032
+  const G=9.80665/3, gain=48
   const stepHz=240, tau=.0011, slack=.000018
-  const jointK=6, maxTurn=.045, patchRadius=.24
+  const jointK=6, patchRadius=.24
   // Section area [mm²], line weight [tf/cell], Rankine parameter [1/cell²].
   // EI [tf cell²] and moment [tf cell] are only active at moment connections.
   const profiles={
     deck:{area:16000,weight:.057,column:0,reserve:1,EI:175,moment:10.5},
+    box:{area:25500,weight:.099,column:0,reserve:1,EI:1560,moment:19,shear:18},
+    prestress:{area:29000,weight:.134,column:0,reserve:1,EI:2120,moment:20,shear:15,counter:5},
     wood:{area:12000,weight:.024,column:.105,reserve:1.05},
     iron:{area:1000,weight:.024,column:.034,reserve:1.05},
     rope:{area:450,weight:.008,column:0,reserve:1},
@@ -201,7 +203,7 @@ const Dynamics=(()=>{
       if(!points.has(key)){
         const anchor=anchors.get(key)??-1
         const node={p,j:anchor>=0?-2:n,anchor,weight:0,deck:false,
-          pier:false,ribs:null,pierAngle:-2}
+          pier:false,ribs:null,girders:0,frameAngle:-2}
         if(anchor<0)n+=2
         points.set(key,node)
         nodes.push(node)
@@ -212,9 +214,12 @@ const Dynamics=(()=>{
       const a=point(pa),b=point(pb),material=T.materials[type],profile=profiles[type]
       const dx=pb[0]-pa[0],dy=pb[1]-pa[1],length=Math.hypot(dx,dy)
       if(!profile||!length)throw Error('无效杆件 '+index)
-      if(type==='deck'){
+      const pavement=T.isDeck(type)
+      const strength=pavement?(level.deckStrength||1):1
+      if(pavement){
         decks[Math.min(pa[0],pb[0])]=index
         a.deck=b.deck=true
+        if(type!=='deck'){a.girders++;b.girders++}
       }
       if(type==='pier')a.pier=b.pier=true
       // A JSON save restores a distinct descriptor array for every segment.
@@ -227,22 +232,25 @@ const Dynamics=(()=>{
         p.ribs.get(rib).links++
       }
       const rope=type==='rope',rest=length*(rope?1+slack:1)
-      const limit=material.limit*profile.reserve*(type==='deck'?(level.deckStrength||1):1)
+      const limit=material.limit*profile.reserve*strength
       // Saturated Rankine-Gordon envelope: crushing floor for short sections,
       // approaching inverse-square Euler buckling for slender compression bars.
       const compression=compressionLimit(limit,profile.column,length)
       a.weight+=length*profile.weight/2
       b.weight+=length*profile.weight/2
-      return {a,b,type,rib,i:a.j,j:b.j,dx,dy,rest,k:material.E*gain/rest,force:0,
-        moment:0,momentLimit:Infinity,
+      return {a,b,type,rib,index,i:a.j,j:b.j,dx,dy,rest,k:material.E*gain/rest,force:0,
+        moment:profile.counter?-profile.counter:0,momentLimit:profile.shear?profile.moment*strength:Infinity,
+        shear:0,shearLimit:(profile.shear||0)*strength,counter:profile.counter||0,
         limit,compression,rope,stressFactor:9806.65/profile.area,nx:dx/length,ny:dy/length}
     })
     if(nodes.some(p=>p.pier))columnLengths(nodes,members)
+    const translationCount=n
     // Rotations are changes from the original curved or graded geometry.
-    // -2 denotes a moment release, -1 a clamped foundation. A pier cap shares
-    // its turning angle with each adjacent panel, not with the entire deck.
+    // -2 denotes a moment release, -1 a clamped pier foundation. Adjacent
+    // girders, even across a material transition, share a section rotation.
+    // An interior bearing fixes translation without clamping that rotation.
     for(const p of nodes){
-      if(p.pier)p.pierAngle=p.anchor>=0?-1:n++
+      if(p.pier||p.girders>1)p.frameAngle=p.pier&&p.anchor>=0?-1:n++
       // Two independent arch strokes meeting at a bearing share its position,
       // not its bending moment. Plain [a,b,type] lists also work without .arc.
       if(p.ribs)for(const [rib,joint] of p.ribs){
@@ -250,18 +258,23 @@ const Dynamics=(()=>{
       }
     }
     const frames=[]
-    for(const m of members){
-      if(!profiles[m.type].EI)continue
-      const arch=m.type==='arch'
-      const a=arch?m.a.ribs.get(m.rib).angle:m.a.pierAngle
-      const b=arch?m.b.ribs.get(m.rib).angle:m.b.pierAngle
-      if(a===-2&&b===-2)continue
-      const k=profiles[m.type].EI/m.rest,hinged=a===-2||b===-2
-      m.momentLimit=profiles[m.type].moment*(m.type==='deck'?(level.deckStrength||1):1)
-      frames.push({m,a,b,dof:[m.i,m.i+1,m.j,m.j+1,a,b],g:vec(4),
-        aa:a===-2?0:(hinged?3:4)*k,bb:b===-2?0:(hinged?3:4)*k,ab:hinged?0:2*k,
-        ma:0,mb:0})
+    let active=members
+    function updateFrames(){
+      frames.length=0
+      for(const m of active){
+        if(!profiles[m.type].EI)continue
+        const arch=m.type==='arch'
+        const a=arch?m.a.ribs.get(m.rib).angle:m.a.frameAngle
+        const b=arch?m.b.ribs.get(m.rib).angle:m.b.frameAngle
+        if(a===-2&&b===-2)continue
+        const k=profiles[m.type].EI/m.rest,hinged=a===-2||b===-2
+        if(!m.shearLimit)m.momentLimit=profiles[m.type].moment*(m.type==='deck'?(level.deckStrength||1):1)
+        frames.push({m,a,b,dof:[m.i,m.i+1,m.j,m.j+1,a,b],g:vec(4),
+          aa:a===-2?0:(hinged?3:4)*k,bb:b===-2?0:(hinged?3:4)*k,ab:hinged?0:2*k,
+          ma:0,mb:0})
+      }
     }
+    updateFrames()
     const deckNodes=nodes.filter(v=>v.deck&&v.j>=0)
     const road=profileY.map((y,x)=>points.get(T.id([x,y])))
     const joints=[]
@@ -328,6 +341,74 @@ const Dynamics=(()=>{
     const stats={steps:0,iterations:0,maxIterations:0,maxResidual:0,peak:0,maxSag:0,maxTurn:0,
       slots,recycled:0,maxOnBridge:0,maxSupportedLoad:0,maxNominalLoad:0}
     let missing=-1,xSpeed=0,onBridge=0,supportedLoad=0,nominalLoad=0
+
+    // Keep the original member indices for the editor, trial history and
+    // sparse ordering. Losing members only removes entries from that pattern.
+    // Publish new lists on each fracture so earlier frames stay unchanged.
+    let breaks=[],removed=new Set()
+    const holes=[]
+    function fracture(m,ratio){
+      const force=m.force,limit=force<0?m.compression:m.limit
+      const type=m.shearLimit&&Math.abs(m.shear)/m.shearLimit>=ratio?'shear':
+        Math.abs(force)<=limit?'bending':force>=0?'tension':m.compression<m.limit?'buckling':'crush'
+      const event={index:m.index,type,time:stats.steps*h,ratio,force,limit,stress:force*m.stressFactor,moment:m.moment}
+      if(m.shearLimit){event.shear=m.shear;event.shearLimit=m.shearLimit}
+      breaks=breaks.concat(event)
+      removed=new Set(removed).add(m.index)
+      if(T.isDeck(m.type)){
+        const x=event.segment=Math.min(m.a.p[0],m.b.p[0])
+        decks[x]=-1
+        holes[x]=event
+        for(let j=joints.length-1;j>=0;j--)if(joints[j].x===x||joints[j].x===x+1)joints.splice(j,1)
+      }
+
+      // Discard loose fragments disconnected from both the road and rock.
+      // Dangling members still attached to the bridge keep their inertia.
+      const attached=new Set(nodes.filter(p=>p.anchor>=0))
+      for(const b of active)if(b!==m&&T.isDeck(b.type)){attached.add(b.a);attached.add(b.b)}
+      let before
+      do{
+        before=attached.size
+        for(const b of active)if(b!==m&&(attached.has(b.a)||attached.has(b.b))){
+          attached.add(b.a);attached.add(b.b)
+        }
+      }while(attached.size>before)
+      for(const b of active)if(!attached.has(b.a))removed.add(b.index)
+      active=active.filter(b=>!removed.has(b.index))
+
+      // Release obsolete rigid joints and update dead load and unsupported
+      // pier lengths. Keep displacements, velocities and all vehicle states.
+      for(const p of nodes){p.weight=0;p.girders=0;p.pier=p.deck=false}
+      for(const b of active){
+        const weight=Math.hypot(b.dx,b.dy)*profiles[b.type].weight/2
+        b.a.weight+=weight;b.b.weight+=weight
+        if(b.type==='pier'){
+          b.a.pier=b.b.pier=true
+          b.compression=compressionLimit(b.limit,profiles.pier.column,b.rest)
+        }
+        if(T.isDeck(b.type)){
+          b.a.deck=b.b.deck=true
+          if(b.type!=='deck'){b.a.girders++;b.b.girders++}
+        }
+        b.moment=-b.counter;b.shear=0
+      }
+      if(nodes.some(p=>p.pier))columnLengths(nodes,active)
+      for(const p of nodes){
+        if(!p.pier&&p.girders<2)p.frameAngle=-2
+        if(p.j<0)continue
+        external[p.j+1]=p.weight
+        mass[p.j]=mass[p.j+1]=p.weight/G||1
+        if(!p.weight)v[p.j]=v[p.j+1]=acc[p.j]=acc[p.j+1]=0
+      }
+      updateFrames()
+      // Inactive rotation rows must not leave a zero pivot in the solve.
+      mass.fill(1,translationCount,nd)
+      for(const f of frames){
+        if(f.a>=0)mass[f.a]=0
+        if(f.b>=0)mass[f.b]=0
+      }
+      for(let j=translationCount;j<nd;j++)if(mass[j])v[j]=acc[j]=0
+    }
 
     // Exact average of the piecewise-linear deck over a short rolling patch.
     // Away from a slope break this is just the point value. Where the patch
@@ -505,7 +586,15 @@ const Dynamics=(()=>{
       const ea=common+(a>=0?q[a]+tau*vel[a]:0)
       const eb=common+(b>=0?q[b]+tau*vel[b]:0)
       const ma=f.ma=f.aa*ea+f.ab*eb,mb=f.mb=f.ab*ea+f.bb*eb
-      m.moment=Math.abs(ma)>=Math.abs(mb)?ma:mb
+      if(m.shearLimit){
+        // Opposite end actions must use the same sagging-positive convention
+        // before subtracting the eccentric tendon couple. It is internal to
+        // the section, so the assembled shears and reactions still use ma,mb.
+        const direction=m.dx>0?1:-1
+        const left=direction*ma-m.counter,right=-direction*mb-m.counter
+        m.moment=Math.abs(left)>=Math.abs(right)?left:right
+        m.shear=(ma+mb)/Math.sqrt(l2)
+      }else m.moment=Math.abs(ma)>=Math.abs(mb)?ma:mb
       const factor=1+va*tau
       const kt=(f.aa+f.bb+2*f.ab)*factor
       for(let r=0;r<4;r++){
@@ -610,7 +699,7 @@ const Dynamics=(()=>{
           rhs[i]=external[i]-mass[i]*aa*d
           A[i*n+i]=mass[i]*aa
         }
-        for(const m of members)assembleBar(m)
+        for(const m of active)assembleBar(m)
         for(const frame of frames)assembleFrame(frame)
         for(const joint of joints)assembleJoint(joint)
         for(const car of cars)assembleVehicle(car)
@@ -638,7 +727,7 @@ const Dynamics=(()=>{
     function reactions(){
       const r=level.anchors.map(()=>[0,0])
       for(const p of nodes)if(p.anchor>=0)r[p.anchor][1]-=p.weight
-      for(const {a,b,force,nx,ny} of members){
+      for(const {a,b,force,nx,ny} of active){
         if(a.anchor>=0){r[a.anchor][0]-=force*nx;r[a.anchor][1]-=force*ny}
         if(b.anchor>=0){r[b.anchor][0]+=force*nx;r[b.anchor][1]+=force*ny}
       }
@@ -733,6 +822,7 @@ const Dynamics=(()=>{
       const forces=summary?null:vec(members.length),ratios=summary?null:vec(members.length)
       const limits=summary?null:vec(members.length),stresses=summary?null:vec(members.length)
       const bending=summary?null:vec(members.length),momentLimits=summary?null:vec(members.length)
+      const shears=summary?null:vec(members.length),shearLimits=summary?null:vec(members.length)
       do {
         const advance=carry+1e-12>=h
         if(advance){
@@ -743,13 +833,16 @@ const Dynamics=(()=>{
         if(stream||fleet||!summary)loads()
         sag=0;at=-1
         for(const p of deckNodes){
+          if(!p.deck)continue
           const d=Math.abs(u[p.j+1])
           if(d>sag){at=p.p[0];sag=d}
         }
-        for(let i=0;i<members.length;i++){
-          const m=members[i]
+        let overstress=1,broken=null
+        for(const m of active){
+          const i=m.index
           const f=m.force,limit=f<0?m.compression:m.limit
-          const ratio=Math.abs(f)/limit+Math.abs(m.moment)/m.momentLimit
+          const interaction=Math.abs(f)/limit+Math.abs(m.moment)/m.momentLimit
+          const ratio=m.shearLimit?Math.max(interaction,Math.abs(m.shear)/m.shearLimit):interaction
           if(!summary&&ratio>=ratios[i]){
             limits[i]=limit
             ratios[i]=ratio
@@ -757,25 +850,37 @@ const Dynamics=(()=>{
             forces[i]=f
             bending[i]=m.moment
             momentLimits[i]=m.momentLimit===Infinity?0:m.momentLimit
+            shears[i]=m.shear
+            shearLimits[i]=m.shearLimit
           }
           if(ratio>peak){peak=ratio;worst=i}
+          if(ratio>overstress){overstress=ratio;broken=m}
         }
         stats.maxSag=Math.max(stats.maxSag,sag)
         stats.peak=Math.max(stats.peak,peak)
-        let hinge=-1,turn=0
-        for(const j of joints)if(Math.abs(j.angle)>turn){turn=Math.abs(j.angle);hinge=j.x}
-        stats.maxTurn=Math.max(stats.maxTurn,turn)
-        if(missing>=0)failure={type:'gap',segment:missing}
-        else if(turn>maxTurn){at=hinge;failure={type:'unsupported',mode:'joint',node:at,turn}}
-        else if(sag>maxSag)failure={type:'unsupported',node:at}
-        else if(peak>1){
-          const m=members[worst],force=m.force
-          const limit=force<0?m.compression:m.limit
-          const type=Math.abs(force)<=limit?'bending':force>=0?'tension':m.compression<m.limit?'buckling':'crush'
-          failure={type,index:worst,force,limit,stress:force*m.stressFactor,moment:m.moment}
+        for(const j of joints)stats.maxTurn=Math.max(stats.maxTurn,Math.abs(j.angle))
+        // Redistribute before deciding on another fracture. A deck lost
+        // ahead of (or behind) a truck matters only when an axle reaches it.
+        if(missing>=0)failure=holes[missing]||{type:'gap',segment:missing}
+        if(advance&&!failure&&broken)fracture(broken,overstress)
+        for(const car of cars)if(!failure&&car.onBridge)for(const w of car.wheels){
+          const x=w.segment
+          if(x<0)continue
+          if(decks[x]<0){failure=holes[x];break}
+          // The imposed drive speed is valid only while the wheel has a
+          // forward track. Test the actual chord under it, not the largest
+          // deflection anywhere on the bridge or the exaggerated drawing.
+          const i=road[x].j,j=road[x+1].j
+          const dx=1+(j<0?0:u[j])-(i<0?0:u[i])
+          const dy=profileY[x+1]-profileY[x]+(j<0?0:u[j+1])-(i<0?0:u[i+1])
+          if(dx<=0||Math.abs(dy)>=dx){
+            at=Math.abs(i<0?0:u[i+1])>Math.abs(j<0?0:u[j+1])?x:x+1
+            failure={type:'unsupported',segment:x,node:at}
+            break
+          }
         }
       }while(!failure&&carry+1e-12>=h)
-      if(summary)return {peak,failure,passed}
+      if(summary)return {peak,failure,passed,breaks}
       const snapshot=u.slice(0,nd),rates=v.slice(0,nd)
       function from(values,p){
         const j=points.get(T.id(p))?.j??-1
@@ -790,14 +895,14 @@ const Dynamics=(()=>{
       const moments=vec(span+1)
       for(const joint of joints)moments[joint.x]=joint.moment
       const vehicles=Array.from({length:slots},(_,j)=>vehiclePose(cars[(head+j)%slots]))
-      const state={peak,worst,at,sag:sag*gain,rawSag:sag,delta,displacement,velocity,forces,moments,
-        ratios,limits,stresses,bending,momentLimits,unstable,missing,failure,time:stats.steps*h,vehicles,
+      const state={peak,worst,at,breaks,removed,sag:sag*gain,rawSag:sag,delta,displacement,velocity,forces,moments,
+        ratios,limits,stresses,bending,momentLimits,shears,shearLimits,unstable,missing,failure,time:stats.steps*h,vehicles,
         traffic:!!stream,quota,passed,onBridge,supportedLoad,nominalLoad}
       if(failure)terminal=state
       return state
     }
     const driver={step,reactions,reactionMoments,stats,quota,ceiling:stream?.ceiling,maximum:stream?.maximum,
-      weight:nodes.reduce((sum,p)=>sum+p.weight,0)}
+      get weight(){return nodes.reduce((sum,p)=>sum+p.weight,0)}}
     if(defer)driver.prepare=plan.prepare
     return driver
   }
@@ -808,15 +913,15 @@ const Dynamics=(()=>{
     const {span,scale=42}=level,dt=1/60
     const end=span+(level.vehicles.length-1)*(level.gap??1.82)+.66
     const left=216-span*scale/2
-    let x=Math.min(-.64,-(left*.5)/scale),peak=0
+    let x=Math.min(-.64,-(left*.5)/scale),peak=0,p
     do {
       x+=dt*(1.18+span*.063)
-      const p=driver.step(x,dt)
+      p=driver.step(x,dt)
       peak=Math.max(peak,p.peak)
-      if(p.failure)return {pass:false,peak,reason:p.failure.type}
+      if(p.failure)return {pass:false,peak,reason:p.failure.type,breaks:p.breaks}
     }while(x<end)
     const over=T.total(bars)>level.budget
-    return {pass:!over,peak,reason:over?'budget':null}
+    return {pass:!over,peak,reason:over?'budget':null,breaks:p.breaks}
   }
   // Match the game's exact scoring frame, including trucks already entering
   // behind the quota truck. The live driver may keep advancing after this.
@@ -830,7 +935,7 @@ const Dynamics=(()=>{
     }while(!state.failure&&state.passed<driver.quota)
     const {peak,maxOnBridge,maxSupportedLoad,maxNominalLoad,maxSag}=driver.stats
     const reason=state.failure?.type??(T.total(bars)>level.budget?'budget':null)
-    return {pass:!reason,peak,reason,passed:state.passed,quota:driver.quota,
+    return {pass:!reason,peak,reason,breaks:state.breaks,passed:state.passed,quota:driver.quota,
       maxOnBridge,maxSupportedLoad,maxNominalLoad,maxSag}
   }
   // A controlled comparison, not the live convoy: take exactly one finite
@@ -860,7 +965,7 @@ const Dynamics=(()=>{
         yield {mode,passed:state.passed,quota}
       }while(!state.failure&&state.passed<quota)
       const {peak,maxOnBridge,maxSag,maxSupportedLoad}=driver.stats
-      result[mode]={peak,maxOnBridge,maxSag,maxSupportedLoad,reason:state.failure?.type??null,passed:state.passed}
+      result[mode]={peak,maxOnBridge,maxSag,maxSupportedLoad,breaks:state.breaks,reason:state.failure?.type??null,passed:state.passed}
     }
     return result
   }

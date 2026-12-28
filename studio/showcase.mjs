@@ -13,22 +13,23 @@ mkdirSync(work,{recursive:true})
 mkdirSync(join(out,'预览'),{recursive:true})
 const logo=readFileSync(join(studio,'..','index.html'),'utf8').match(/<svg class="logo"[\s\S]*?<\/svg>/)[0]
 const cuts=[
- ['连续车流',1686,40,23,'三跨拱桥能撑住几辆重车？',[
-   [0,'架起第一座拱桥','第 16 关，单辆 9 吨卡车驶过下坡。',16],
-   [11.7,'同一座桥，改放连续车流','不同重量的卡车接连驶上桥面。',16],
-   [34.5,'从桥墩修到三跨拱桥','在不同高度的岩台立墩，连起三道拱。',23],
-   [53.8,'七辆车同时压桥','多车同桥，车轮的压力随坡度和位置变化。',23],
-   [64.3,'达标后继续加重','第十辆到岸时保存成绩。更重的车队继续驶入。',23],
-   [77.3,'回到超载时刻','拖动时间轴，定位桥墩弯曲超限的位置。',23],
-   [84.4,'拉开车距再比较','前十辆车逐辆过桥，受力峰值从 88.5% 降到 66.3%。',23]
+ ['跨海总工程',703,56,56,'八种工具搭一座桥，能同时承受十三辆车吗？',[
+   [0,'三种桥面接成一线','第 56 关，全长 24 格。主跨中央四格改用预应力梁。',56],
+   [4.7,'四座桥墩与西岸桁架','从岩台立墩，再用钢梁与木梁接出两组三角架。',56],
+   [11.17,'东岸一笔架拱','两块岩台之间架起拱肋，从下方托住路面。',56],
+   [13.7,'双塔对拉','两座塔各牵五根斜索。中央两根长索拉住同一个路点。',56],
+   [24.07,'放行连续车队','点选跨中的预应力梁，观察弯矩和剪力随车位改变。',56],
+   [30.2,'最多十三辆车同桥','轻重车交错驶来，同一时刻有多跨桥面承受轮压。',56],
+   [36.33,'第十六辆车到岸','整桥造价 2593，低于目标价 2595。安全星也拿到了。',56],
+   [39.93,'回看验收峰值','蓝色构件受拉，橙色构件受压。黄圈标出最吃力的位置。',56]
  ]],
- ['画路实机',947,20,20,'同一段平路，什么时候该收油？',[
+ ['画路实机',805,20,9,'从平台画到陡坡，什么时候该收油？',[
    [0,'看车轮平顺上桥','平铺墨线，观察两端贴合岸面后的悬挂起伏。',1],
    [5.4,'全程加速会冲出去','连续打开八段加速，速度超过终点限速。',1],
    [11.6,'两段制动让车停在桥上','打头两段都用红色减速带，车轮失去动力。',1],
    [17.47,'先加速，留出刹车距离','开头两段加速，第五、第六段减速，安全抵达。',1],
-   [23.6,'下坡兜风','下坡时提前制动，留意仪表上的限速。',3],
-   [28.6,'在两把锯之间画出落脚点','起伏的路面穿过双锯，平稳落到岸上。',20]
+   [23.67,'飞驰峡湾的平滑下坡','贴着两岸画路，观察车轮怎样顺着弧线下坡、收平。',9],
+   [29,'在两把锯之间画出落脚点','起伏的路面穿过双锯，平稳落到岸上。',20]
  ]],
  ['蜂群攻防',587,20,1,'蜂群会钻缝，也会掀开挡板',[
    [0,'蜂巢下留了一道缝','蜜蜂从缺口飞出，绕向小狗。',1],
@@ -51,17 +52,20 @@ const cuts=[
    [25.5,'四叶风车','让板围绕剩余螺丝旋转，露出下一处空位。',7],
    [34.6,'解开钻石锁','七颗螺丝逐个移开，放出箱子里的小猫。',15]
  ]],
- ['营地成长',37,12,'mode=campaign','冬河捕鱼，修城建塔守护炉火',[
-   [0,'伐木备料','点左侧的松树，采够四根木材。',1],
-   [3.93,'冬河捕鱼','浅水抛竿，鱼咬钩后在绿色区间收线。',1],
-   [7.73,'外城开饭与建塔','开饭补热，拿两根木材建箭楼。',1],
-   [11.6,'修筑两面围墙','打开工事，选择西墙和南墙，挡住破坏者。',1],
-   [14.4,'迎战第一波','箭楼自动射击，点靠近炉子的敌人协防。',1],
-   [31.73,'长夜尽头','在第十二夜切换全图，查看扩张后的雪城与城务。',12]
+ ['冬河王城',344,null,null,'在冬河畔筑城，援建邻邦，守住桥头',[
+   [0,'训练村民','选中城镇中心，连续训练两名村民。'],
+   [3,'冬河捕鱼','切到船坞，撒网后看准时机收网。'],
+   [6,'商会议厅','村民建成地标，王城迈入城镇时代。'],
+   [12,'邻邦援建','打开大陆地图，派出商队为邻邦送去物资。'],
+   [19,'守桥箭楼','在桥头修建箭楼，守住通往王城的路。'],
+   [25,'舰队下水','在船坞建造轻型快船，选中舰队巡视冬河。'],
+   [30,'提前接敌','主动挑战北军，调集陆军回防。']
  ]]
 ]
 const games=cuts.map(([name,frame,count,start,tag,chapters],i)=>{
- const {id,title,dir}=catalog[i]
+ const {id,title,dir,session}=catalog[i]
+ assert.equal(count===null,!!session)
+ assert.equal(start===null,!!session)
  const entry='./单文件版/'+id+'-'+title+'.html',film='./'+title+'-'+name+'.mp4'
  for(const file of [entry,film])assert(existsSync(join(out,file)),file)
  return {id,title,entry,site:'../'+dir+'/index.html',film,tag,start,count,chapters,frame}
@@ -69,7 +73,7 @@ const games=cuts.map(([name,frame,count,start,tag,chapters],i)=>{
 const gallery=join(out,'实机与试玩.html')
 const browser=await chromium.launch({channel:'chrome',headless:true})
 const clock=t=>String(Math.floor(t/60)).padStart(2,'0')+':'+String(Math.floor(t)%60).padStart(2,'0')
-const link=(g,scene)=>g.entry+'?'+(typeof scene==='number'?'level='+scene:scene)
+const link=g=>g.count?g.entry+'?level='+g.start:g.entry
 try{
  const p=await browser.newPage({offline:true,viewport:{width:432,height:800},deviceScaleFactor:2})
  const failures=[]
@@ -104,13 +108,13 @@ try{
    g.captions='data:text/vtt;charset=utf-8;base64,'+Buffer.from(track).toString('base64')
    const tv=clock(Math.round(g.duration))
    cards.push(`<article data-game="${i}">
-     <header><h2><span>${id}</span>${title}</h2><b>${count} 关</b></header>
+     <header><h2><span>${id}</span>${title}</h2><b>${count?count+' 关':'持续建城'}</b></header>
      <p>${tag}</p>
      <button class="poster" type="button" data-show aria-haspopup="dialog" aria-label="观看${title}实机，时长 ${tv}">
        <img alt="${title}游戏画面" width="432" height="800" src="${cover}" ${i>2?'loading="lazy"':i===0?'fetchpriority="high"':''}>
      </button>
      <div class="actions"><button type="button" aria-haspopup="dialog" data-show aria-label="观看${title}实机"><span aria-hidden="true">▶</span> 实机 <small>${tv}</small></button>
-     <a href="${link(g,g.start)}">${i===5?'继续守夜':i===0?'试第 23 关':'玩第 '+g.start+' 关'} <span aria-hidden="true">↗</span></a></div>
+     <a href="${link(g)}">${count?'玩第 '+g.start+' 关':'进入王城'} <span aria-hidden="true">↗</span></a></div>
    </article>`)
  }
  const layout=readFileSync(join(studio,'src/showcase.html'),'utf8')

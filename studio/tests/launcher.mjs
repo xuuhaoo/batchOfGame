@@ -36,7 +36,6 @@ const report = {home, chrome:browser.version(), layouts:[], launches:[], random:
 const issues = new Set()
 let phase = ''
 const fail = message => issues.add(phase+' '+message)
-const modeSelector = mode => '[data-mode="'+mode+'"]'
 const card = id => 'a.game[data-rank="'+id+'"]'
 const gameURL = game => new URL(game.dir+'/index.html',home).href
 const shot = (page,name) => page.screenshot({path:join(out,name+'.png'),scale:'css',animations:'disabled',fullPage:true,timeout:5000})
@@ -66,35 +65,22 @@ async function suite(name,mobile,task) {
   } finally { await page.close() }
 }
 
-async function modeState(page,mode) {
-  const data = await page.evaluate(()=>({
-    pressed:[...document.querySelectorAll('[data-mode][aria-pressed=true]')].map(button=>button.dataset.mode),
-    links:[...document.querySelectorAll('.game')].map(a=>({
-      id:a.dataset.rank, url:a.href, title:a.querySelector('h2')?.innerText,
-      label:a.getAttribute('aria-label'), cover:a.querySelector('img')?.src
-    })),
-    cta:document.querySelector('#start')?.innerText,
-    explanation:document.querySelector('#explain')?.innerText,
-    overflow:document.documentElement.scrollWidth>innerWidth+1
-  }))
-  assert.deepEqual(data.pressed,[mode],'模式选中状态错误')
-  assert.equal(data.links.length,catalog.length,'游戏卡片数量有误')
-  assert(data.explanation?.length && data.cta?.length,'缺少模式说明或启动文字')
-  assert(!data.overflow,'模式切换后页面横向溢出')
-  assert.equal(data.cta.includes('无尽'),mode==='endless','首张卡片文字未切换')
-  for(const game of catalog) {
-    const link=data.links.find(item=>item.id===game.id)
+async function lobby(page) {
+  assert.equal(await page.locator('[data-mode],.choice').count(),0)
+  assert(!/无尽|闯关/.test(await page.locator('body').innerText()),'大厅不应有模式提示')
+  const links=await page.locator('a.game').evaluateAll(cards=>cards.map(a=>({
+    id:a.dataset.rank,url:a.href,title:a.querySelector('h2')?.innerText,
+    label:a.getAttribute('aria-label'),cover:a.querySelector('img')?.src
+  })))
+  assert.equal(links.length,catalog.length)
+  for(const game of catalog){
+    const link=links.find(a=>a.id===game.id)
     assert.equal(link?.title,game.title,game.id+' 标题错误')
-    assert(link.label?.includes(game.title) && link.label.includes(mode==='endless'?'无尽':'闯关'),game.id+' 入口无障碍名称错误')
-    const target=new URL(link.url)
-    assert.equal(target.searchParams.get('mode'),mode,game.id+' 模式参数错误')
-    assert.equal(target.searchParams.get('arcade'),'1',game.id+' 缺少返回大厅参数')
-    assert.equal(link.url.split('?')[0],gameURL(game),game.id+' 入口路径错误')
-    assert.equal(link.cover,new URL('studio/art/'+game.id+'.svg',home).href, game.id+' 封面引用错误')
+    assert(link.label?.includes(game.title),game.id+' 入口无障碍名称错误')
+    assert.equal(link.url,gameURL(game)+'?arcade=1')
+    assert.equal(link.cover,new URL('studio/art/'+game.id+'.svg',home).href)
   }
-  return data.explanation
 }
-
 async function resize(page,width,height) {
   await page.setViewportSize({width,height})
   await page.evaluate(async()=>{
@@ -113,11 +99,11 @@ async function layout(page,press,sizes,mobile) {
       const errors=[]
       const all=s=>[...document.querySelectorAll(s)]
       const rect=el=>el.getBoundingClientRect()
-      const name=el=>el.dataset.rank || el.dataset.mode || el.innerText?.slice(0,15) || el.tagName
+      const name=el=>el.dataset.rank || el.innerText?.slice(0,15) || el.tagName
       const overlaps=(a,b)=>Math.min(a.right,b.right)-Math.max(a.left,b.left)>1 &&
         Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1
       const cards=all('.game')
-      const controls=all('.choice,.dice,.game')
+      const controls=all('.dice,.game')
       if(document.documentElement.scrollWidth>innerWidth+1)errors.push('页面横向溢出')
       if(!cards.every(el=>el.querySelector('img')?.naturalWidth))errors.push('封面缺失')
       for(const [i,el] of controls.entries()){
@@ -155,16 +141,12 @@ async function layout(page,press,sizes,mobile) {
     for(const msg of info.errors)fail(msg)
     report.layouts.push({...info,mobile})
     if(options.screenshots||info.errors.length)await shot(page,(mobile?'touch':'desktop')+'-'+index+'-'+width+'x'+height)
-    await press(modeSelector('endless'))
-    const endless = await modeState(page,'endless')
-    await press(modeSelector('campaign'))
-    const campaign = await modeState(page,'campaign')
-    assert.notEqual(campaign,endless,'底栏模式说明未切换')
+    await lobby(page)
   }
 }
 
-async function openGame(page,press,mode,expected,number=1,random=false) {
-  await modeState(page,mode)
+async function openGame(page,press,expected,number=1,random=false) {
+  await lobby(page)
   const previous=random ? await page.evaluate(()=>localStorage.getItem('seven.last')) : null
   await Promise.all([
     page.waitForURL(url=>url.searchParams.has('arcade') && url.href.split('?')[0]!==home),
@@ -175,24 +157,24 @@ async function openGame(page,press,mode,expected,number=1,random=false) {
   assert(game,'未进入已登记游戏')
   if(random){
     assert.notEqual(id,previous,'随机开玩连续选中上一款游戏')
-    report.random.push({mode,previous,id})
+    report.random.push({previous,id})
   }else assert.equal(id,expected.id,'入口与实际游戏不符')
   assert.equal(page.url().split('?')[0],gameURL(game))
-  assert.equal(new URL(page.url()).searchParams.get('mode'),mode)
+  assert.equal(new URL(page.url()).searchParams.get('mode'),null)
   const round=await page.locator('#round').innerText()
-  assert.equal(round.replace(/\s/g,''),mode==='campaign'?'第'+number+'关':'无尽'+number,id+' 进度或模式不符')
+  assert.equal(round.replace(/\s/g,''),game.session?game.title:'第'+number+'关',id+' 进度或模式不符')
   assert((await page.title()).includes(game.title),'游戏标题不符')
-  report.launches.push({id,mode,number,random})
+  report.launches.push({id,number:game.session?null:number,random})
   return id
 }
 
-async function goHome(page,press,mode,id,menu='#pause') {
+async function goHome(page,press,id,menu='#pause') {
   await press(menu)
   const link='dialog[open] a.quiet'
   assert.equal(await page.locator(link).innerText(),'返回游戏厅')
   await Promise.all([page.waitForURL(home),press(link)])
   assert.equal(await page.evaluate(()=>localStorage.getItem('seven.last')),id,'上一款游戏记录失效')
-  await modeState(page,mode)
+  await lobby(page)
 }
 
 try {
@@ -209,58 +191,46 @@ try {
   await suite('touch-layout',true,(page,press)=>layout(page,press,touch,true))
   if(!options['layout-only']){
     await suite('keyboard',false,async(page,press)=>{
-      for(const selector of [modeSelector('campaign'),modeSelector('endless'),'.dice',card(catalog[0].id)]){
+      for(const selector of ['.dice',card(catalog[0].id)]){
         await page.keyboard.press('Tab')
         assert(await page.locator(selector+':focus-visible').count(),'Tab 焦点顺序异常 '+selector)
-        if(selector===modeSelector('endless'))await page.keyboard.press('Space')
       }
-      const activate=()=>page.keyboard.press('Enter')
-      const id=await openGame(page,activate,'endless',catalog[0])
-      await goHome(page,press,'endless',id)
-      await press(modeSelector('campaign'))
-      const picked=await openGame(page,press,'campaign',null,1,true)
-      await goHome(page,press,'campaign',picked,'#levels')
+      const id=await openGame(page,()=>page.keyboard.press('Enter'),catalog[0])
+      await goHome(page,press,id)
+      await goHome(page,press,await openGame(page,press,null,1,true))
     })
-    await suite('mobile-journeys',true,async(page,press)=>{
-      const total=Number((await page.locator('.brand p').innerText()).match(/(\d+)\s*个关卡/)?.[1])
-      for(const [mode,number,w,h] of [['campaign',1,320,568],['endless',1,568,320],['campaign',2,320,568],['endless',2,568,320]]){
+    await suite('touch-play',true,async(page,press)=>{
+      for(const [number,w,h] of [[1,320,568],[2,568,320],[2,390,844],[2,844,390]]){
         await resize(page,w,h)
-        await press(modeSelector(mode))
         for(const game of catalog){
-          phase=w+'×'+h+' '+mode+' '+number+' '+game.id
+          phase=w+'×'+h+' '+game.id
           try{
-            // A practice level must never replace the snow camp's real frontier.
-            const entryNumber=game.id==='15'&&mode==='campaign'?1:number
-            await openGame(page,press,mode,game,entryNumber)
-            if(number===1 && mode==='campaign'){
+            await openGame(page,press,game,number)
+            if(game.session){
+              assert.equal(await page.locator('#levels,#restart').count(),0)
+              if(number===1)await press('[data-action=start]')
+              else assert(!await page.locator('[data-action=start]').count(),'城市未续存')
+              await press('#pause')
+              assert(!/关卡|第 *[0-9]+ *关|无尽|闯关/.test(await page.locator('dialog[open]').innerText()))
+              await press('[data-cmd=close]')
+            }else if(number===1){
               await press('#levels')
               report.counts[game.id]=await page.locator('#sheet .levelset [data-level]').count()
               await press('#sheet [data-level="1"]')
               assert.equal((await page.locator('#round').innerText()).replace(/\s/g,''),'第2关')
-              if(game.id==='15'){
-                await press('#levels')
-                assert((await page.locator('[data-cmd=journey]').innerText()).includes('第 1 关'),'练习关覆盖了主线营地')
-                await press('#sheet [data-cmd=close]')
-              }
-            }else if(number===1){
-              await press('#pause')
-              await press('#sheet [data-cmd="next"]')
             }
-            await goHome(page,press,mode,game.id,mode==='campaign'?'#pause':'#levels')
+            await goHome(page,press,game.id,game.session||w<h?'#pause':'#levels')
           }catch(error){
             fail(error.message)
-            await shot(page,'failed-'+mode+'-'+number+'-'+game.id).catch(()=>{})
+            await shot(page,'failed-'+w+'-'+game.id).catch(()=>{})
             await page.goto(home)
-            await press(modeSelector(mode))
           }
         }
       }
       phase='随机开玩'
-      for(let i=0;i<3;i++){
-        const id=await openGame(page,press,'endless',null,2,true)
-        await goHome(page,press,'endless',id)
-      }
-      assert.equal(Object.values(report.counts).reduce((a,b)=>a+b,0),total,'游戏厅显示的关卡数与实际不一致')
+      for(let i=0;i<3;i++)await goHome(page,press,await openGame(page,press,null,2,true))
+      assert.equal(report.counts['01'],56)
+      assert.equal(Object.values(report.counts).reduce((a,b)=>a+b,0),148)
     })
   }
 } finally {

@@ -193,6 +193,61 @@ async function roadControl(page){
   console.log('桥头落差、车身起伏、八段调速、冲出、停驶与改线保留设置通过',JSON.stringify(flat))
 }
 
+async function approaches(page){
+  // The former left-edge snap produced two handles above the lip and a
+  // 30 px vertical step just off it. Exercise those actual pointer samples.
+  const result=await page.evaluate(()=>{
+    const stroke=[[147,332],[155,332],[158,362],[194,370],[205,377],[237,406],[270,441],[307,466],[331,472],[343,472]]
+    const paths=[],crossings=[]
+    for(const mode of ['drag','reverse','tap','edit']){
+      lab.load(8)
+      const user=mode==='reverse'?stroke.slice().reverse():stroke
+      qRoad.draw(user,mode==='tap'?'tap':'drag')
+      if(mode==='edit'){
+        lab.api.retry()
+        const r=lab.run,initial=r.state.road
+        r.down(...r.state.points[0]);r.move(124,367);r.up(124,367)
+        r.key('KeyZ')
+        if(JSON.stringify(initial)!==JSON.stringify(r.state.road))throw Error('撤回改变了接坡')
+        r.key('Enter')
+      }
+      const r=lab.run,{points,road,used,frame}=r.state
+      if(!frame.road||points.length!==6||Math.abs(Ink.length(road)-used)>1e-6)throw Error('接坡控制点或计墨异常 '+mode)
+      for(const pt of frame.road){
+        if(!road.slice(1).some((q,i)=>Ink.seg(pt,road[i],q)<.01))throw Error('碰撞面偏离预览')
+      }
+      const path=mode==='reverse'?road.slice().reverse():road
+      for(let i=1;i<path.length;i++)if(path[i][0]<=path[i-1][0])throw Error('竖直或回头路 '+mode)
+      for(const side of [path,path.slice().reverse()]){
+        if(side[0][1]!==side[1][1]||Math.abs(side[2][1]-side[1][1])>.35)throw Error('两端没有平顺起坡')
+      }
+      paths.push(path)
+      let seam=0,air=0
+      const seen=new Set()
+      for(let i=0;i<430&&!lab.end;i++){
+        lab.advance(1,false)
+        const f=r.state.frame
+        for(const [x,y] of [[152,338],[324,480]]){
+          if(!f.wheels.some(w=>Math.abs(w.belt[0]-x)<12))continue
+          const line=f.road
+          const j=line.findIndex(p=>p[0]>=x)
+          if(j<1)throw Error('搭接端滑脱 '+mode)
+          const [a,b]=line[j-1],[u,v]=line[j]
+          seam=Math.max(seam,Math.abs(b+(v-b)*(x-a)/(u-a)-4.2-y))
+          air=Math.max(air,f.airtime)
+          seen.add(x)
+        }
+      }
+      crossings.push({mode,seam,air,seen:seen.size,stars:lab.end?.stars})
+    }
+    lab.api.retry();lab.advance(1)
+    return {paths,crossings}
+  })
+  for(const path of result.paths)assert.deepEqual(path,result.paths[0])
+  for(const c of result.crossings)assert(c.seen===2&&c.seam<.2&&c.air===0&&c.stars===3,JSON.stringify(c))
+  console.log('飞驰峡湾两岸接坡、反画、逐点、改线和轮胎经过时的高差',result.crossings)
+  await shot(page,'fiord-edited')
+}
 async function routes(page){
   const n=await page.evaluate(()=>lab.cfg.levels.length)
   assert.ok(n>=20)
@@ -204,12 +259,12 @@ async function routes(page){
   const extra=[
     [1,[[120,401],[145,409],[289,392],[345,391]],3],
     [1,[[122,409],[165,390],[217,380],[272,394],[324,408]],3],
-    [1,[[107,405],[141,405],[186,363],[254,363],[307,405],[352,405]],2],
+    [1,[[106,419],[195,385],[249,385],[357,419]],2],
     [4,[[114,419],[351,419]],2],
     [4,[[104,419],[391,419]],1],
     [1,[[122,406],[185,406]],0,'water'],
     [1,[[120,405],[155,407],[208,489],[266,489],[303,405],[329,405]],0,'flip'],
-    [1,[[118,406],[155,406],[185,340],[252,350],[320,406]],0,'stuck'],
+    [1,[[118,419],[190,419],[202,345],[257,350],[322,419]],0,'stuck'],
     [6,[[116,422],[347,422]],0,'cut'],
     [7,[[109,371],[350,371]],0,'blade']
   ]
@@ -229,7 +284,10 @@ async function routes(page){
       lab.advance(50)
       const {frame:f}=r.state
       if(!f.road||!f.wheels.every(w=>w.angle>.1)||f.x<55)throw Error('运动异常 '+s.title)
-      if(Math.abs(f.road[0][1]-s.sample[0][1])<.25&&Math.abs(f.road.at(-1)[1]-s.sample.at(-1)[1])<.25)throw Error('路面未沉降 '+s.title)
+      for(const p of [f.road[0],f.road.at(-1)]){
+        const h=p[0]<s.ledges[0]?s.ledges[1]:s.ledges[3]
+        if(Math.abs(p[1]-h-4.2)>2)throw Error('路面未贴合支承 '+s.title)
+      }
     }
     return checks
   })
@@ -377,7 +435,7 @@ async function touch(browser){
   try{
     console.log('Google Chrome',browser.version())
     const page=await browser.newPage({viewport:{width:432,height:800},reducedMotion:'reduce'})
-    await init(page);await input(page);await touch(browser);await physical(page,browser);await roadControl(page);await routes(page)
+    await init(page);await input(page);await touch(browser);await physical(page,browser);await roadControl(page);await approaches(page);await routes(page)
     if(process.argv.includes('--jitter'))await jitter(page)
     assert.deepEqual(errors,[])
     console.log('回归通过')

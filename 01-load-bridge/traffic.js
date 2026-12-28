@@ -3,7 +3,7 @@
 // cells. There is no last vehicle or bridge reset between two loads.
 const Traffic=(()=>{
  const minGap=1.62
- const limits=l=>l.span<=4?6:l.span<=6?7:l.span<=9?8:10
+ const limits=l=>l.span<=4?6:l.span<=6?7:l.span<=9?8:l.span<=12?10:l.span<=16?12:l.span<=20?14:16
  const tenth=n=>Math.max(.1,Math.round(n*10)/10)
  function schedule(l){
    const weights=l.vehicles,n=weights.length,quota=limits(l),max=Math.max(...weights)
@@ -26,6 +26,12 @@ const Traffic=(()=>{
        if(heavy>=0&&heavy<cluster){
          ratio=heavy===0?1:Math.max(.74,.93-.047*heavy)
          gap=heavy===0?2.35:1.69
+         // On long crossings keep the order and spacing of the specified
+         // convoy. An escort precedes it, followed by the lighter queue.
+         if(!l.free&&l.span>12){
+           ratio=heavy===0?.58:weights[heavy-1]/max
+           if(heavy>0)gap=l.gap
+         }
        }else{
          ratio=slot>=quota?.32+random()*.19:opening[slot%opening.length]
          gap=slot%3===1?2.35:slot%3===2?1.93:2.8

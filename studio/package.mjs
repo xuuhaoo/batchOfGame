@@ -101,6 +101,15 @@ function script(source, name, documentName) {
     checked = checked.replace(/\.src\s*=\s*HERO_ART(?:\.([\w$]+)|\[\s*([\w$]+)\s*\])(?=[ \t]*(?:[;\r\n}]|$))/g,
       (expression,key,index) => index || channels.includes(key) ? '' : expression)
   }
+  // Atlas templates are validated and inlined by standalone() just like
+  // visible images. The renderer only reads those predeclared src values.
+  const art=catalog.find(game=>game.dir===posix.dirname(name))?.art
+  if (art && packed.includes("stage.querySelectorAll('template[id^=\"art-\"]')")) {
+    const assets=[...text(documentName).matchAll(/<template id="art-([\w-]+)"><img [^>]*src="([^"]+)"/g)]
+    assert.deepEqual(assets.map(([,key])=>key),art,documentName+' 图集登记不符')
+    for(const [,key,url] of assets)assert.equal(resolveRef(documentName,url),posix.join(posix.dirname(name),'assets',key+'.webp'))
+    checked=checked.replace(/img\.src=source\.getAttribute\('src'\)(?=\s*\n)/g,'')
+  }
   const loader = checked.match(/\b(?:fetch|import|XMLHttpRequest|Worker|SharedWorker|WebSocket|EventSource)\s*\(|\.src(?:set)?\s*=(?!=|\s*["'`]data:)|\bnew\s+Audio\s*\(\s*["'`](?!data:)/)
   if (loader) throw Error(`${name} 使用动态资源加载 ${loader[0]}，请先将其内嵌或扩展打包器`)
   return packed
@@ -369,11 +378,11 @@ async function smokePage(browser, {path, game, single}, software) {
     assert(!errors.length, errors.join('\n'))
     if (game?.atlases && !software) await page.waitForFunction(()=>lab.run.stats().weapons)
     if (game?.onDemand?.scene && !software) await page.waitForFunction(()=>lab.run.inspect().visual==='WebGL')
-    await page.evaluate(async ({id,webgl,software,art}) => {
+    await page.evaluate(async ({id,webgl,software,art,session}) => {
       const images = [...new Set([...document.images, ...window.__packImages])].filter(i=>i.src)
       await Promise.all(images.map(i=>i.decode()))
       if (!id) return
-      if (document.body.dataset.id!==id || lab.api.level!==1 || !lab.spec.title) throw Error('第二关未正常加载')
+      if (document.body.dataset.id!==id || lab.api.level!==(session?0:1) || !lab.spec.title) throw Error('初始场景未正常加载')
       if (webgl && !!lab.api.scene.getContext('webgl2')===software) throw Error('渲染模式与测试不一致')
       if (art && software) {
         if (typeof Humans!=='undefined'||typeof Weapons!=='undefined'||typeof Sculpt!=='undefined')
@@ -399,7 +408,7 @@ async function smokePage(browser, {path, game, single}, software) {
         }
       }
       lab.advance(12)
-    }, {id:game?.id,webgl:game?.extra.includes('three'),software,art:heroArt.get(game?.dir)})
+    }, {id:game?.id,session:game?.session,webgl:game?.extra.includes('three'),software,art:heroArt.get(game?.dir)})
     if (!game) {
       const links = await page.evaluate(() => [...document.links].map(link => link.href.split(/[?#]/)[0]))
       for (const item of catalog)
@@ -408,11 +417,19 @@ async function smokePage(browser, {path, game, single}, software) {
       await page.locator('#pause').click()
       if (game.id==='05') await checkGallery(page, software)
       await page.locator('dialog[open] [data-cmd="close"]').click()
-      await page.evaluate(() => lab.load(lab.cfg.levels.length+41))
-      const title = await page.evaluate(() => lab.spec.title)
-      await page.goto(url+'?check')
-      const saved = await page.evaluate(() => [lab.api.endless, lab.spec.title])
-      assert.deepEqual(saved, [42,title], '无尽第 42 局未恢复')
+      if(game.session){
+        await page.locator('[data-action=start]').click()
+        await page.evaluate(()=>lab.advance(480))
+        await page.goto(url+'?check')
+        assert(await page.evaluate(()=>lab.run.active()&&lab.run.inspect().s.time>=7.9))
+        assert.equal(await page.locator('#levels,#restart').count(),0)
+      }else{
+        await page.evaluate(() => lab.load(lab.cfg.levels.length+41))
+        const title = await page.evaluate(() => lab.spec.title)
+        await page.goto(url+'?check')
+        const saved = await page.evaluate(() => [lab.api.endless, lab.spec.title])
+        assert.deepEqual(saved, [42,title], '无尽第 42 局未恢复')
+      }
     }
     assert(!errors.length, errors.join('\n'))
   } catch (error) {

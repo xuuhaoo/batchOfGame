@@ -8,13 +8,14 @@ import { parseArgs } from 'node:util'
 import { chromium } from '../studio/node_modules/playwright/index.mjs'
 
 const {values:args}=parseArgs({options:{
-  out:{type:'string'},case:{type:'string',default:'all'},help:{type:'boolean',short:'h'}
+  out:{type:'string'},case:{type:'string',default:'all'},from:{type:'string',default:'16'},
+  chromium:{type:'boolean'},help:{type:'boolean',short:'h'}
 }})
 if(args.help){
-  console.log('node 01-load-bridge/structures-test.mjs [--case all|legacy|structures|builder|traffic|layout] [--out 目录]')
+  console.log('node 01-load-bridge/structures-test.mjs [--case all|legacy|structures|builder|works|traffic|layout] [--from 16] [--chromium] [--out 目录]')
   process.exit(0)
 }
-const groups={legacy:'基本建造与试车',structures:'起伏路面、拱肋与桥墩',builder:'自由建造',traffic:'连续通车与变载',layout:'小屏与方向切换'}
+const groups={legacy:'基本建造与试车',structures:'桥梁结构、设计课与拉压图',builder:'自由建造',works:'大型工地、混合桥面与缩放',traffic:'连续通车与变载',layout:'小屏、横屏与方向切换'}
 assert(args.case==='all'||Object.hasOwn(groups,args.case),'未知的 --case 参数')
 const targets=args.case==='all'?Object.keys(groups):[args.case]
 const root=new URL('./',import.meta.url)
@@ -25,7 +26,7 @@ const output=args.out?resolve(args.out):mkdtempSync(join(work,'structures-'))
 mkdirSync(output,{recursive:true})
 const started=Date.now()
 console.log('造桥交互验收记录 '+output)
-const browser=await chromium.launch({channel:'chrome',headless:true})
+const browser=await chromium.launch({channel:args.chromium?undefined:'chrome',headless:true})
 const report={started:new Date(started).toISOString(),entry:url,chrome:browser.version(),results:[]}
 const round=n=>Math.round(n*1000)/1000
 const point=p=>p.map(v=>Math.round(v*4096)).join(',')
@@ -33,7 +34,7 @@ const edge=([a,b])=>[point(a),point(b)].sort().join('~')
 const signature=bars=>bars.map(b=>edge(b)+'='+b[2]).sort()
 const same=(a,b,msg)=>assert.deepEqual(signature(a),signature(b),msg)
 const midpoint=([a,b])=>[(a[0]+b[0])/2,(a[1]+b[1])/2]
-const toolName={wood:'木梁',iron:'钢梁',rope:'钢索',deck:'路面',pier:'桥墩',arch:'拱肋',post:'拱柱'}
+const toolName={wood:'木梁',iron:'钢梁',rope:'钢索',deck:'路面',pier:'桥墩',arch:'拱肋',post:'拱柱',box:'箱梁',prestress:'预应力'}
 
 // Runs inside Chrome, sampling the actual response rather than a second copy
 // of the traffic generator. Compare physical wheel positions with the count
@@ -49,7 +50,7 @@ function observeTraffic({until,maxFrames=6000}){
     lab.advance(1,false)
     const now=run.response
     check(now?.traffic&&run.traffic,'车流压测未启用')
-    check(now.quota>=6&&now.quota<=10&&Number.isInteger(now.quota),'验收目标异常')
+    check(now.quota===(spec.span<=4?6:spec.span<=6?7:spec.span<=9?8:spec.span<=12?10:spec.span<=16?12:spec.span<=20?14:16),'验收目标异常')
     quota??=now.quota
     check(quota===now.quota,'本轮目标中途变化')
     check(run.peak>=peak-eps&&Number.isFinite(run.peak),'峰值受力被重置或无效')
@@ -121,7 +122,7 @@ function publish(){
   report.ok=report.results.length===targets.length&&report.results.every(r=>r.ok)
   writeFileSync(join(output,'report.json'),JSON.stringify(report,null,2)+'\n')
   const lines=['# 峡谷造桥局 · 浏览器交互验收','',
-    'Chrome '+report.chrome+' 断网运行。鼠标、触摸、键盘操作经浏览器发送，游戏逻辑以原有固定步长推进。失败试车包括故意留下缺口或超载等测试。下表记录每个项目的断言是否通过。','',
+    (args.chromium?'Chromium ':'Chrome ')+report.chrome+' 断网运行。鼠标、触摸、键盘操作经浏览器发送，游戏逻辑以原有固定步长推进。失败试车包括故意留下缺口或超载等测试。下表记录每个项目的断言是否通过。','',
     '| 项目 | 结果 | 截图 | 耗时 |','| --- | --- | ---: | ---: |']
   for(const r of report.results)lines.push('| '+r.title+' | '+(r.ok?'通过':r.finished?'失败':'进行中')+' | '+r.shots.length+' | '+r.seconds+' s |')
   for(const r of report.results){
@@ -246,7 +247,7 @@ async function suite(group){
   const project=async p=>page.evaluate(pt=>{
     const b=document.querySelector('#board').getBoundingClientRect()
     const [x,y]=lab.run.project(pt)
-    const pixel=[b.left+x*b.width/432,b.top+y*b.height/800]
+    const pixel=[b.left+x*b.width/lab.api.width,b.top+y*b.height/lab.api.height]
     if(document.elementFromPoint(...pixel)?.id!=='board')throw Error('节点不可点击 '+JSON.stringify({pt,pixel}))
     return pixel
   },p)
@@ -454,7 +455,7 @@ async function suite(group){
     assert.equal(Number((await state()).rise),value,'未切换拱高 '+value)
   }
   const pieces=step=>page.evaluate(([a,b,t,h])=>{
-    if(t==='deck')return Truss.pave(lab.spec,a[0],b[0])
+    if(Truss.isDeck(t))return Truss.pave(lab.spec,a[0],b[0],t)
     if(t==='arch')return Truss.arch(lab.spec,a,b,h)
     return [[a,b,t]]
   },step)
@@ -706,7 +707,8 @@ async function suite(group){
     await touchEvent('touchMove',[b,c])
     await touchEvent('touchCancel',[])
     sameEditor(initial,await state(),'取消多指触摸后仍然落下立柱')
-    log('六种材料与拱高快捷键、独立立柱、五格上限和双指取消均实测通过')
+    await click('[data-zoom="reset"]',true)
+    log('八种材料与拱高快捷键、独立立柱、五格上限和双指取消均实测通过')
   }
   const largeDraft=async()=>{
     await open('build=1')
@@ -827,6 +829,12 @@ async function suite(group){
       await key('End')
       assert.equal(await slider.inputValue(),await slider.getAttribute('max'))
       assert.notEqual(await slider.getAttribute('aria-valuetext'),first,'移动时间轴后没有更新受力读数')
+      const end=await slider.inputValue()
+      await click('#telemetry [data-profile]',true)
+      assert(await loc('#design [data-member]').isVisible(),'试车记录未显示峰值构件')
+      await click('#design [data-back-trial]',true)
+      assert.equal(await loc('#trail-title').innerText(),name,'查看拉压图后未返回原试车记录')
+      assert.equal(await slider.inputValue(),end,'查看拉压图后未保留回看时间')
       await click('[data-peak]',true)
       assert.equal(await slider.inputValue(),selected,'峰值按钮没有回到最吃力的时刻')
       assert.equal(await loc('#trail-value').innerText(),body)
@@ -992,6 +1000,164 @@ async function suite(group){
     await setSite(0,1,4)
     assert.deepEqual(await items(),latest,'切回原工地试车记录丢失')
     log('同工地连续通行 120 辆，曲线压缩后仍可回到峰值。最近八次记录按工地隔离，支持从编辑页回看')
+
+    await resize(432,800)
+    for(const number of [41,48,56]){
+      await open('level='+number)
+      const l=await stage()
+      for(const step of l.steps)await planStep(step,'mouse')
+      await start()
+      const done=await verifyQuota(l.title+'达标')
+      assert(r.traffic.at(-1).fullTogether>=4,'大跨验收未覆盖四车同时在桥')
+      await shot('quota-'+number,l.title+' · 大跨车流验收')
+      await action('finish',true)
+      const result=await finish(l.title,true)
+      assert.equal(result.end.stars,done.certificate.stars)
+    }
+    log('第 41、48、56 关分别通过 12、14、16 辆车的连续压测并手动验收')
+  }
+  const works=async()=>{
+    await open('build=1')
+    await trafficMode(false)
+    const site=await setSite(6,5,4)
+    assert.equal(site.span,24)
+    assert.equal(site.gap,2.04)
+    await resize(320,568)
+    phase='五车编队与大工地地形剖面'
+    await settings()
+    await audit('五车编队')
+    await click('#yard summary',true)
+    await loc('#section').focus()
+    await key('Home')
+    assert.equal(await loc('#earth').innerText(),'左桥台')
+    await key('End')
+    assert.equal(await loc('#earth').innerText(),'右桥台')
+    await key('ArrowLeft')
+    assert.match(await loc('#earth').innerText(),/23/)
+    await click('#section',true)
+    assert.equal(await loc('#section').getAttribute('aria-valuenow'),'12','点按剖面中央没有选中第十二格')
+    assert.match(await loc('#earth').innerText(),/12/)
+    await click('#yard summary',true)
+    await loc('#truck-gap').focus()
+    await key('Home')
+    assert.equal(Number(await loc('#truck-gap').inputValue()),1.62)
+    await key('ArrowRight')
+    assert.equal(Number(await loc('#truck-gap').inputValue()),1.64)
+    await key('End')
+    await shot('five-trucks','五车编队，单轮车距六格')
+    await click('[data-apply]',true)
+    assert.equal((await stage()).gap,6,'最大车距未应用')
+    const empty=await checkPlan([],'大型自由场地应从空白图纸开工')
+    const node=x=>[x,site.road[x]],mid=site.span/2
+    const view=()=>page.evaluate(x=>{
+      const center=lab.run.project(Truss.deck(lab.spec,x))
+      const next=lab.run.project(Truss.deck(lab.spec,x+1))
+      return {center,scale:next[0]-center[0]}
+    },mid)
+    const overview=await view()
+    phase='缩放后平移、反投影与撤销'
+    await audit('二十四格小屏施工')
+    await click('[data-zoom="in"]',true)
+    const magnified=await view()
+    assert(magnified.scale>overview.scale,'点放大后投影比例没有变化')
+    await click('[data-zoom="pan"]',true)
+    assert.equal(await loc('[data-zoom="pan"]').getAttribute('aria-pressed'),'true')
+    await drag(node(mid-2),node(mid+2))
+    assert((await view()).center[0]>magnified.center[0]+10,'拖动后地图没有右移')
+    sameEditor(empty,await state(),'平移时意外落笔')
+    await click('[data-zoom="pan"]',true)
+    const a=node(mid-2),b=node(mid+2)
+    const beam=await planStep([a,b,'box'])
+    await select('prestress')
+    await drag(node(mid+1),node(mid-1),'mouse')
+    const replacement=await checkPlan([
+      ...await pieces([a,node(mid-1),'box']),
+      ...await pieces([node(mid-1),node(mid+1),'prestress']),
+      ...await pieces([node(mid+1),b,'box'])
+    ],'反向替换中间两格覆盖了其他桥面')
+    assert.equal(replacement.history,beam.history+1)
+    assert(replacement.spent>beam.spent,'不同桥面没有按差价结算')
+    await shot('mixed-deck','平移后反向替换两格箱梁')
+    await action('undo',true)
+    sameEditor(beam,await state(),'未能一次撤销两格预应力梁')
+    await action('undo',true)
+    await click('[data-zoom="reset"]',true)
+    assert.deepEqual(await view(),overview,'复位没有恢复完整工地')
+    await loc('#board').focus()
+    await key('Equal')
+    assert((await view()).scale>overview.scale,'键盘放大未生效')
+    await key('Digit0')
+    assert.deepEqual(await view(),overview,'键盘复位未生效')
+    const start=await Promise.all([project(node(mid-2)),project(node(mid+2))])
+    const end=await Promise.all([project(node(mid-4)),project(node(mid+4))])
+    await touchEvent('touchStart',start)
+    await touchEvent('touchMove',end)
+    await touchEvent('touchEnd',[])
+    await settle()
+    const pinched=await view()
+    assert(pinched.scale>overview.scale,'双指张开没有放大工地')
+    sameEditor(empty,await state(),'捏合缩放意外新增构件')
+    await click('[data-zoom="out"]',true)
+    assert((await view()).scale<pinched.scale,'点缩小后投影比例未下降')
+    await key('Digit0')
+    await page.mouse.move(...await project(node(mid)))
+    await page.mouse.wheel(0,-120)
+    await page.waitForFunction(({mid,scale})=>lab.run.project([mid+1,0])[0]-lab.run.project([mid,0])[0]>scale,
+      {mid,scale:overview.scale})
+    await key('Digit0')
+    assert.deepEqual(await view(),overview,'滚轮放大后未能复位')
+    log('二十四格工地已用按钮、平移、键盘、捏合和滚轮操作。放大时反向替换局部桥面，两次撤销回到空图')
+
+    phase='大型预设的五车试验与草图恢复'
+    for(const [land,span] of [[4,14],[5,18],[6,24]]){
+      await resize(432,800)
+      const l=await setSite(land,5,4)
+      assert.equal(l.span,span)
+      assert.equal(l.gap,6)
+      assert.deepEqual(l.tools,['arch','pier','deck','wood','iron','rope','box','prestress'])
+      await checkPlan([],'不同工地没有独立开工')
+      if(land===6){
+        await resize(320,568)
+        for(let i=0;i<4;i++)await click('[data-zoom="in"]',true)
+        assert.equal((await view()).scale,overview.scale*4,'未能放大至四倍')
+      }
+      for(const [i,step] of l.steps.entries()){
+        const tower=land===6&&step[2]==='pier'&&step[1][1]<-4
+        if(tower&&step[1][0]>l.span/2)await resize(568,320)
+        await install(step,i,i%2?'touch':'mouse')
+        if(tower){
+          await frame(260)
+          await audit('放大后定位桥塔')
+          await shot('tower-'+i,'随提示自动移到塔顶')
+        }
+      }
+      const full=await checkPlan(l.solution,'未能搭好自由造桥 '+l.title)
+      if(land===6){
+        await click('[data-zoom="reset"]',true)
+        await resize(432,800)
+      }
+      await frame(260)
+      await shot('large-'+land,l.title+' · 五车单轮试车前')
+      await page.reload()
+      await checkPlan(full.bars,'刷新后丢失长跨图纸')
+      assert.equal((await stage()).gap,6)
+      assert.deepEqual((await stage()).vehicles,[4,4,4,4,4])
+      await trafficMode(false)
+      await click('[data-zoom="in"]',true)
+      await action('test',true)
+      await frame(12)
+      assert(await loc('[data-zoom="in"]').isHidden(),'试车期间仍遮挡地图')
+      const {scale}=await view()
+      assert(Math.abs(scale-l.scale)<1e-6,'试车没有回到全景')
+      const positions=await page.evaluate(()=>lab.run.response.vehicles.map(v=>v.x))
+      assert.equal(positions.length,5,'单轮对照未派出五辆车')
+      positions.forEach((x,i)=>assert(Math.abs(positions[0]-x-i*6)<1e-6,'实际发车间距与设置不同'))
+      await action('edit',true)
+      await drive(true,{source:'五车长间距'})
+      await command('retry',true)
+      await checkPlan(full.bars,'五车试验后没有保留图纸')
+    }
+    log('三张大型地形按提示施工，二十四格场地放大四倍并旋转屏幕搭塔。刷新后复原图纸，五辆四吨车按六格间距通过')
   }
   const layout=async()=>{
     const views=[[432,800],[390,844],[320,568],[320,480],[568,320],[480,320],[580,300],[568,280],[640,360],[844,390],[280,653],[1280,820]]
@@ -1052,23 +1218,76 @@ async function suite(group){
       await resize(...(i%2?[568,320]:[320,568]))
       await planStep(step)
     }
-    await checkPlan(wide.solution,'旋转屏幕后最长跨图纸不完整')
+    await checkPlan(wide.solution,'旋转屏幕后十二格长峡图纸不完整')
     await resize(568,320)
-    await shot('rotated','最长跨在横竖屏间切换搭建')
+    await shot('rotated','十二格长峡在横竖屏间切换搭建')
     await drive(true,{during:true,photo:'small'})
     await audit('小屏试车结算')
     await command('return',true)
     assert((await state()).level>=0,'小屏无法回到关卡')
-    log('最长跨在 320×568 与 568×320 交替施工，三车试验并从结算返回关卡')
+    log('十二格长峡在 320×568 与 568×320 交替施工，三车试验并从结算返回关卡')
+
+    phase='横屏跨海桥的放大、平移和旋转'
+    await resize(844,390)
+    const start=await open('level=56'),site=await stage()
+    const at=x=>[x,site.road[x]]
+    const [west]=await project(at(0)),[east]=await project(at(24))
+    assert(east-west>844*.69,'横屏未展开施工区')
+    await click('#lens [data-zoom=in]',true)
+    const [center]=await project(at(12))
+    await click('#lens [data-zoom=pan]',true)
+    await drag(at(11),at(13))
+    assert((await project(at(12)))[0]>center+20,'横屏未能拖动工地')
+    await planStep([at(11),at(14),'box'])
+    await click('#pause',true)
+    await audit('横屏施工暂停')
+    await shot('pause-wide','横屏放大平移后暂停')
+    await resize(390,844)
+    await command('close',true)
+    await action('undo',true)
+    sameEditor(start,await state(),'旋转后撤销没有恢复原图')
+    await click('#lens [data-zoom=reset]',true)
+    await resize(844,390)
+    for(const [i,s] of site.steps.entries()){
+      if(i===17)await resize(1280,800)
+      await planStep(s,i%2?'mouse':'touch')
+    }
+    await checkPlan(site.solution,'横屏和桌面切换后桥梁不完整')
+    assert((await project(at(24)))[0]-(await project(at(0)))[0]>1280*.8,'桌面没有用足可用宽度')
+    await frame(90)
+    await audit('桌面材料、缩放和工具')
+    await shot('desktop-bridge','1280×800 跨海总工程')
+    await resize(844,390)
+    await shot('phone-bridge','844×390 跨海总工程')
+    await trafficMode(true)
+    await action('test',true)
+    await frame(878)
+    await audit('宽屏连续车流')
+    await shot('phone-flow','844×390 试车与轮载')
+    await click('#pause',true)
+    const instant=await page.evaluate(()=>lab.run.response.time)
+    await resize(1280,800)
+    await frame(60)
+    assert.equal(await page.evaluate(()=>lab.run.response.time),instant,'暂停旋转时车流仍在推进')
+    await command('close',true)
+    await frame(500)
+    assert.equal((await state()).certificate?.stars,3,'横屏旋转后未达成三星')
+    await action('finish',true)
+    await frame(55)
+    await audit('桌面验收')
+    log('跨海总工程在手机横屏与桌面间缩放、平移、暂停、旋转和交替施工，实车验收三星')
   }
   const structures=async()=>{
-    await open('level=16')
+    const first=Number(args.from)
+    assert(Number.isInteger(first)&&first>=16,'--from 应指定第 16 关及以后的手工关')
+    await open('level='+first)
     const last=await page.evaluate(()=>lab.cfg.levels.length)
-    for(let number=16;number<=last;number++){
-      if(number!==16)await open('level='+number)
+    assert(first<=last,'--from 超过手工关数量')
+    for(let number=first;number<=last;number++){
+      if(number!==first)await open('level='+number)
       const cfg=await stage()
       phase='第 '+number+' 关 '+cfg.title
-      if(number<=23||cfg.road){
+      if(number<=23||number>=41||cfg.road){
         assert(cfg.steps?.length&&cfg.road&&cfg.ground,'第 '+number+' 关尚未接入新结构')
         assert.equal(cfg.road.length,cfg.span+1)
         assert.equal(cfg.ground.length,cfg.span+1)
@@ -1135,7 +1354,8 @@ async function suite(group){
       await checkPlan(cfg.solution,'完成后的结构不是参考方案')
       await frame(250)
       await shot('level-'+number,cfg.title+' · 完成建造')
-      const driven=await drive(true,{photo:number===23?'convoy':'',during:number===23})
+      const convoy=number===23||number===last
+      const driven=await drive(true,{photo:convoy?'convoy-'+number:'',during:convoy})
       assert.equal(driven.end.stars,3,'提示结构没有获得三星')
       if(cfg.design){
         await click('#sheet .readback:not([data-trials])',true)
@@ -1144,13 +1364,33 @@ async function suite(group){
         assert.equal(await loc('#design svg circle').count(),1,'应标出最吃力的构件')
         assert(!(await loc('#design svg').innerHTML()).match(/NaN|undefined/))
         assert((await loc('#design .caption').innerText()).includes(Number((driven.peak*100).toFixed(1))+'%'),'拉压图峰值与试车结果不一致')
-        if(number===40||number===24)await shot('stress-'+number,cfg.title+' · 拉压图')
+        if(number===40||number===24||number===last)await shot('stress-'+number,cfg.title+' · 拉压图')
+        const beam=driven.bars.findIndex(b=>b[2]==='box'||b[2]==='prestress')
+        if(beam>=0){
+          const member=loc('#design [data-member]'),peak=await member.innerText()
+          const map=loc('#design svg')
+          await map.scrollIntoViewIfNeeded()
+          const point=await map.evaluate((svg,i)=>{
+            const path=svg.querySelectorAll('path')[i]
+            const mid=path.getPointAtLength(path.getTotalLength()/2).matrixTransform(path.getScreenCTM())
+            return [mid.x,mid.y]
+          },beam)
+          await page.touchscreen.tap(...point)
+          assert((await member.innerText()).startsWith('#'+(beam+1)+' '),'没有选中拉压图里的实际梁段')
+          assert.match(await loc('#design [data-load]').innerText(),/轴力.*弯曲[\s\S]*剪力/,'梁段没有区分轴弯和剪力')
+          await click('#design [data-zoom]',true)
+          assert.equal(await loc('#design [data-zoom]').getAttribute('aria-pressed'),'true')
+          await click('#design [data-next]',true)
+          assert(!(await member.innerText()).startsWith('#'+(beam+1)+' '),'下一根没有更新读数')
+          await click('#design [data-critical]',true)
+          assert.equal(await member.innerText(),peak,'放大后未能回到峰值构件')
+        }
         await command('close',true)
         assert.equal((await state()).dialog,'win')
       }
       publish()
     }
-    log('第 16 至 '+last+' 关实际点按和拖动建造，验证逐步提示、路面高程、立墩、搭拱、斜吊索、设计课与拉压图')
+    log('第 '+first+' 至 '+last+' 关按步骤点按、拖动和试车，参考方案均获三星')
     await command('next',true)
     assert.equal((await state()).endless,1,'末关未接续至无尽挑战')
     await shot('endless','第 '+last+' 关进入无尽挑战')
@@ -1192,7 +1432,7 @@ async function suite(group){
     sameEditor(pending,await state(),'通过选关离开后遗失关卡图纸')
     await open('build=1')
     const cfg=await stage()
-    assert(cfg.tools.includes('arch')&&cfg.tools.includes('pier'),'自由造桥材料不全')
+    assert.deepEqual(cfg.tools,['arch','pier','deck','wood','iron','rope','box','prestress'],'自由造桥材料或快捷键顺序不正确')
     assert.equal(cfg.budget,Infinity,'自由造桥的预算应不限')
     await audit('自由造桥')
     await shot('builder','自由造桥初始工地')
@@ -1315,14 +1555,14 @@ async function suite(group){
       window.addEventListener('pointercancel',e=>{if(e.isTrusted)window.__bridgeEvent('pointercancel')},true)
       window.addEventListener('keydown',e=>{if(e.isTrusted&&!e.repeat)window.__bridgeEvent(e.code)},true)
     })
-    await ({legacy,structures,builder,traffic,layout})[group]()
+    await ({legacy,structures,builder,works,traffic,layout})[group]()
     clean()
   }catch(e){
     issue(e)
     await shot('failure','失败现场',false).catch(()=>{})
     r.failure=await state().catch(()=>null)
   }finally{
-    await context.close()
+    await context.close().catch(issue)
     r.finished=true
     r.seconds=round((Date.now()-begin)/1000)
     r.ok=r.errors.length===0

@@ -1,307 +1,226 @@
 'use strict'
-
-/*
- * 全部关卡共用一座营地。坐标为俯视投影的世界坐标，往南为 y 增大。
- * tree [x,y,满产量]，build [x,y,类型,首次建造耗木] 保持固定次序，扩图只追加。
- * guest [x,y,施救耗木,姓名,需要信标] 仅当夜有效。第一位是新开路段的旅人。
- * ice [中心x,中心y,半宽,半高]，storm [开始秒,持续秒]。
- * start 供没有前置存档的直达局使用，连续旅程的树桩、仓储、居民和等级由存档接续。
- */
-const FrostMap = (() => {
-  // 冬河横穿整片雪原。冰沿可以走，水面只允许沿木桥通行。
-  const river={north:558,south:586,span:300,origin:144,half:17}
-  const bridgeAt=x=>river.origin+Math.round((x-river.origin)/river.span)*river.span
-  function bridges(bounds){
-    const decks=[]
-    for(let x=bridgeAt(bounds.left);x<bounds.right+river.half;x+=river.span)
-      if(x>bounds.left-river.half)decks.push(x)
-    return decks
-  }
-  function inRiver({x,y}){
-    return y>river.north&&y<river.south&&Math.abs(x-bridgeAt(x))>river.half
-  }
-  const hearth=[224,429], spawn=[208,537]
-  const plots=[
-    [101,289,'hut',4],
-    [211,236,'mill',5],
-    [356,327,'store',4],
-    [146,670,'beacon',5]
+// Tiles are measured in ground distance. Both economies, the minimap, walls
+// and the battle renderer use these same coordinates, including river crossings.
+const FrostMap=(()=>{
+  const {clamp,rng}=Art
+  const ages=['部族时代','城镇时代','王国时代','帝国时代']
+  const nations=[
+    {name:'松岭公国',tag:'林业与守备',detail:'伐木快 25%，修建城墙少耗 30% 木材，驻防箭矢更强。'},
+    {name:'冬河联邦',tag:'渔业与商路',detail:'捕鱼快 35%，商队收入提高 40%，开局多 70 金。'},
+    {name:'铁骑领',tag:'骑战与机动',detail:'骑兵生命提高 20%，骑兵训练快 30%，骑哨多看 2 格。'}
   ]
-  const grove=[[80,527,4],[345,455,5],[306,623,4],[88,402,5]]
-  const copy=items=>items.map(v=>v.slice())
-  const bounds=e=>({left:13-e,right:419+e,top:178-e,bottom:678+e})
-  const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])
-  const trailLength=(a,b)=>Math.hypot(a[0]-b[0],(a[1]-b[1])/.68)
-  const common=(extent,trees,sites,guests,bonus)=>({
-    bounds:bounds(extent), furnace:hearth.slice(), home:null, spawn:spawn.slice(),
-    tree:copy(trees), build:copy(sites), guest:copy(guests),
-    frontier:guests[0].slice(0,2), reward:{wood:bonus}
-  })
-
-  // 每一次扩界都保留前夜的林地和设施，再加入一处林地与一批当晚的求救信号。
-  // 建筑列按 暖屋／工坊／柴仓／信标 排列，晋级不挪动地基。
-  // 可选委托 [说明，统计项，目标数，限时秒数]，达成后在过夜时多带走一根木材。
-  const chapters=[
-    {
-      commission:['亲手添柴两次','fed',2],
-      title:'第一束火',temp:-12,heat:54,loss:1.15,rank:1,feed:1,par:24,sky:'sun',
-      buildings:[],guest:[[329,279,2,'阿芒']],
-      intro:'点金标松树，走近后自动伐木',outro:'我来帮你照看炉火。'
-    },
-    {
-      commission:['让备料岗送来木材','timber',1],
-      title:'开门迎客',temp:-15,heat:64,loss:1.52,rank:1,par:33,sky:'sun',
-      buildings:[1],task:{hut:1},pine:[397,594,6],
-      guest:[[382,193,2,'冬青']],
-      intro:'备 4 木建暖屋，城务厅可派一人备料',outro:'我把第一碗汤留给你。'
-    },
-    {
-      commission:['让伙房送出热汤','meals',1],
-      title:'第一架雪橇',temp:-18,heat:67,loss:1.88,rank:2,par:45,sky:'blush',
-      buildings:[1,1],task:{mill:1},pine:[51,172,6],
-      guest:[[434,224,2,'阿栗']],
-      intro:'建工坊造雪橇，冬河捕到的鱼可以开饭',outro:'回来的路，坐雪橇快多了！'
-    },
-    {
-      commission:['首场暴雪前添柴','fed',2,14],
-      title:'西岭风口',temp:-23,heat:66,loss:2.35,rank:2,hold:26,par:45,sky:'haze',
-      buildings:[2,1],task:{hut:1},pine:[-25,474,6],
-      guest:[[-32,255,2,'果果'],[303,203,2,'阿栎']],storm:[[14,12],[52,10]],
-      intro:'先采木，去外城建箭楼，守住第一波来敌',outro:'窗框扎实了，风雪也钻不进屋。'
-    },
-    {
-      commission:['首场暴雪前存柴','store',1,17],
-      title:'山脚柴仓',temp:-25,heat:65,loss:2.66,rank:2,par:43,sky:'sun',
-      buildings:[2,1,1],task:{store:1},pine:[273,740,7],
-      guest:[[216,103,2,'栗子'],[466,429,2,'阿桑']],storm:[[17,10],[45,11]],
-      intro:'在外城修墙阻敌，回营建柴仓备好应急柴',outro:'风雪来时，仓里总有一捆干柴。'
-    },
-    {
-      commission:['首场暴雪前点灯','beacon',1,15],
-      title:'雾岭灯火',temp:-29,heat:69,loss:3.05,rank:3,par:58,sky:'dusk',
-      buildings:[2,1,1,1],task:{beacon:1},pine:[515,529,7],
-      guest:[[506,73,3,'雁子',true],[-59,353,2,'椰子'],[37,669,2,'阿遥']],
-      storm:[[15,9],[37,10],[65,11]],
-      intro:'点亮信标接人，外城的南门开工前先修南墙',outro:'雾那么大，还好有你们的灯。'
-    },
-    {
-      commission:['乘雪橇救人','sledRescue',2],
-      title:'冻河驿路',temp:-31,heat:71,loss:3.35,rank:3,par:52,sky:'haze',
-      buildings:[2,2,1,1],task:{mill:1,hut:1},pine:[-109,687,7],
-      guest:[[535,813,3,'大川'],[231,100,3,'阿枫']],
-      freeze:[440,689,117,27],storm:[[15,10],[38,12]],
-      intro:'装好雪橇，到东南冰河对岸接人',outro:'冰河上也跑出了第一条车辙。'
-    },
-    {
-      commission:['用热汤救人','soupRescue',3],
-      title:'暖屋添床',temp:-34,heat:72,loss:3.65,rank:3,par:56,sky:'blush',
-      buildings:[3,2,1,1],task:{hut:1},pine:[381,25,7],
-      guest:[[-152,112,3,'林荫'],[456,289,2,'小云'],[450,770,3,'芽芽']],
-      freeze:[-51,269,84,22],storm:[[14,9],[33,11],[57,12]],
-      intro:'扩充暖屋，给三位新伙伴留好床铺',outro:'哪怕最冷的夜里，也能听见笑声了。'
-    },
-    {
-      commission:['灯火下迎接旅人归营','litHome',3],
-      title:'北极星',temp:-36,heat:68,loss:3.92,rank:4,par:64,sky:'night',
-      buildings:[3,2,1,2],task:{beacon:1},pine:[602,217,8],
-      guest:[[211,-17,3,'半夏',true],[-149,555,3,'西米'],[549,691,3,'阿松',true]],
-      ice:[[286,533,98,24]],storm:[[12,10],[32,11],[57,12]],
-      intro:'升级并点亮信标，接回北方迷路的旅人',outro:'雪地里的光，一直照到了山那边。'
-    },
-    {
-      commission:['备料岗累计送木','timber',3],
-      title:'余烬重燃',temp:-38,heat:26,wood:2,loss:4.17,rank:4,feed:1,par:61,sky:'dusk',
-      buildings:[3,2,2,2],task:{store:1,hut:1},pine:[81,889,8],
-      guest:[[644,380,3,'元宝'],[82,753,3,'小杉'],[-115,202,2,'青禾']],
-      storm:[[12,9],[29,10],[50,13]],
-      intro:'先给炉子添柴，再扩充柴仓和储备',outro:'从仓里翻出的干柴，救了大家一晚。'
-    },
-    {
-      commission:['给远行队备两份汤','meals',2],
-      title:'白夜驿站',temp:-41,heat:76,loss:4.55,rank:4,par:73,sky:'haze',
-      buildings:[3,3,2,2],task:{mill:1,beacon:1},pine:[-232,64,8],
-      guest:[[375,933,3,'半月',true],[-193,307,2,'雪团'],[131,66,3,'橙子'],[514,659,3,'阿豆',true]],
-      freeze:[284,840,113,29],storm:[[14,10],[36,10],[56,11],[81,10]],
-      intro:'扩大工坊，用雪橇接回四位旅人',outro:'今晚我来修车，明早还能继续赶路。'
-    },
-    {
-      commission:['守夜结束前全员归营','home',4,55],
-      title:'长夜尽头',temp:-45,heat:77,loss:4.93,rank:5,hold:55,par:83,sky:'night',
-      buildings:[3,3,2,2],task:{mill:1,hut:1,beacon:1},pine:[691,735,8],
-      guest:[[-272,539,3,'小麦'],[-64,-23,3,'青柚'],[510,102,3,'阿原',true],[434,893,3,'北北',true]],
-      ice:[[-176,516,50,89]],storm:[[13,9],[28,8],[41,14],[75,11],[97,12]],
-      intro:'把炉火升到五级，守住大家的家',outro:'天亮了。最初那束火，照亮了整座营地。'
-    }
+  const difficulties=[
+    {name:'休闲',first:1.6,gap:1.48,size:.7,warning:24,think:5,detail:'准备时间充裕，单路试探，遇到顽强抵抗就撤退。'},
+    {name:'标准',first:1,gap:1,size:1,warning:18,think:3,detail:'骑哨侦察，步射协同，选择较薄弱的桥头。'},
+    {name:'困难',first:.78,gap:.81,size:1.22,warning:14,think:2,detail:'侦察后换路，绕袭采集点，派护卫掩护攻城器械。'},
+    {name:'统帅',first:.62,gap:.67,size:1.44,warning:11,think:1.3,detail:'抢占据点，多路佯攻，针对主力兵种调整编队。'}
   ]
-
-  const pines=copy(grove),permanentIce=[]
-  let previous={},lastRank=1,people=0
-  const levels=chapters.map((chapter,index)=>{
-    const {buildings,pine,freeze,guest,ice=[],...rules}=chapter
-    if(pine)pines.push(pine)
-    if(freeze)permanentIce.push(freeze)
-    const sites=plots.slice(0,buildings.length)
-    const facilities=Object.fromEntries(sites.map((plot,j)=>[plot[2],buildings[j]]))
-    const start={
-      rank:lastRank,buildings:{...previous},residents:people,
-      heat:chapter.heat,wood:chapter.wood||0
+  // A single persistent valley. Hostile settlements can relocate after
+  // defeat. Neither bank nor trade routes are re-rolled on page reload.
+  const valley={title:'冬河王城',width:86,height:68,lanes:5,seed:15403,enemy:2,first:185,gap:115}
+  const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)
+  function range(a,b){
+    const k=b.size?b.size/2:0
+    return Math.hypot(Math.max(0,Math.abs(a.x-b.x)-k),Math.max(0,Math.abs(a.y-b.y)-k))
+  }
+  function create(spec,s){
+    const {width:w,height:h,seed,lanes}=spec
+    const r=rng(seed),grid=new Uint8Array(w*h),blocks=Array(w*h).fill(null)
+    const center=Math.floor(w/2),mid=Math.floor(h/2),shift=Math.round((r()-.5)*Math.min(10,w*.22))
+    const origin=[{x:center+shift,y:mid+10},{x:center-shift,y:mid-13}]
+    const home=s.capitals||origin.map(p=>({...p}))
+    s.capitals=home
+    const river=x=>mid+Math.sin(x*.29+seed*.05)*.72+Math.sin(x*.12+seed)*.7
+    const bridges=Array.from({length:lanes},(_,i)=>{
+      const x=lanes===1?center:Math.round((i+.77)*w/(lanes+.54))+(r()<.5?0:1)
+      return {x,y:Math.round(river(x)),width:lanes===1?4:3}
+    })
+    const deck=x=>bridges.find(p=>Math.abs(p.x-x)<=p.width*.5)
+    const inside=(x,y)=>x>=0&&y>=0&&x<w-.5&&y<h-.5
+    const index=(x,y)=>Math.round(y)*w+Math.round(x)
+    for(let x=0;x<w;x++)for(let y=0;y<h;y++){
+      const k=y*w+x
+      if(Math.abs(y-river(x))<2.06)grid[k]=deck(x)?3:1
     }
-    const spec={
-      task:{},feed:0,hold:0,storm:[],wood:0,...rules,
-      // 先熟悉救援，再在寒潮间歇迎敌。玩家也可以主动提前迎战。
-      raidAt:[0,0,0,11,16,19,14,16,15,18,18,22][index],
-      ...common(index*30,pines,sites,guest,index===0?0:index<5?1:2),
-      ice:copy([...permanentIce,...ice]),facilities,start
-    }
-    people+=guest.length
-    previous=facilities
-    lastRank=chapter.rank
-    return spec
-  })
-
-  // 手工关最后一晚的营地作为所有远征的底图。生长计时以数组下标继承。
-  // 新林场越过探索界线才加入，此后坐标、产量和下标不再改变。
-  // 无尽第 1、8、24、64 夜各添一处，之后按探索半径补充远方林场。
-  const outlying=[
-    [346,-267,334,8],[382,735,490,8],[407,198,-164,8],[430,490,1044,9],
-    [462,-383,684,9],[510,864,180,9],[606,-527,202,9],[780,1134,623,10],
-    [960,-881,538,10],[1160,1514,384,10],[1544,-1465,353,10]
-  ]
-  function reach(n){
-    // 大局号也保留一格二进定点余量。至 10^15，各侧边界都能严格递增。
-    // 再往后保留对数增长，世界边长始终低于 4000。
-    const unit=2**41,split=1e15,k=Math.min(n,split)
-    return 330+(Math.floor(24*Math.log1p(k)*unit)+k)/unit+(n>split?56*Math.log(n/split):0)
-  }
-  const projects=[['mill',4],['hut',7],['store',12],['beacon',15]]
-  const labels={hut:'暖屋',mill:'工坊',store:'柴仓',beacon:'信标'}
-  function townAfter(n){
-    const cycle=Math.floor(n/16),inCycle=n%16
-    const town={...previous}
-    for(const [type,at] of projects)town[type]+=cycle+(inCycle>=at?1:0)
-    return town
-  }
-  const scenarios={
-    mist:   ['雾岭',3,{beacon:1},'点亮信标，找回雾里的两位伙伴','我们顺着灯光找到了路。'],
-    convoy: ['驿路',4,{mill:1,hut:1},'备好热汤和雪橇，护送四人回营','车辙铺成了通往营地的小路。'],
-    river:  ['冰川',2,{mill:1},'备好雪橇，过冰川时提早刹车','冰川那头还有没走过的山谷。'],
-    ember:  ['余烬',2,{store:1},'两次亲手添柴，给柴仓备好救急燃料','谢谢你把最后的火星也留了下来。'],
-    watch:  ['守夜',3,{hut:1,store:1},'煮热汤、备柴，再守到最后一场暴雪停下','风停了，山脊露出来了。'],
-    mill:   ['林场',3,{mill:1},'装上雪橇，沿林道接回伐木队','来时的脚印变成了回家的路。'],
-    store:  ['柴道',3,{store:1},'先给柴仓备柴，再去雪线远端接人','长途出发前，总要多备点柴。'],
-    meadow: ['晴谷',2,{},'今天没有暴雪，慢慢把伙伴接回来','太阳出来了，松枝可以晒干了。']
-  }
-  const names=['阿芒','小柚','大河','栗子','阿萤','白露','松仁','月月','小舟','早苗','叶子','北风','青团','小枫','冬青','阿遥','雁子','石榴','云杉','小满']
-  const weeklyPeople=Object.values(scenarios).reduce((n,row)=>n+row[1],0)
-
-  function stream(tag){
-    let seed=2166136261
-    for(const ch of String(tag))seed=Math.imul(seed^ch.charCodeAt(0),16777619)
-    return Art.rng(Math.imul(seed^(seed>>>16),0x45d9f3b)>>>0)
-  }
-  function permute(items,rnd){
-    const result=items.slice()
-    for(let i=result.length-1;i>0;i--){
-      const j=Math.floor(rnd()*(i+1))
-      const item=result[i];result[i]=result[j];result[j]=item
-    }
-    return result
-  }
-  // 八夜走完八种路况，最后一夜晴朗。无需模拟之前每一局就能重建直达存档。
-  function itinerary(n){
-    const block=Math.floor((n-1)/8),day=(n-1)%8
-    const routes=permute(Object.keys(scenarios).filter(k=>k!=='meadow'),stream('week'+block))
-    routes.push('meadow')
-    const prior=routes.slice(0,day).reduce((n,key)=>n+scenarios[key][1],0)
-    const residents=Math.min(Number.MAX_SAFE_INTEGER,people+block*weeklyPeople+prior)
-    return {route:routes[day],residents}
-  }
-  function expedition(number){
-    const n=Math.max(1,Math.min(Number.MAX_SAFE_INTEGER,Math.floor(Number(number))||1))
-    const rnd=stream('night'+n),int=(a,b)=>a+Math.floor(rnd()*(b-a+1)),any=xs=>xs[int(0,xs.length-1)]
-    const {route,residents}=itinerary(n)
-    const [suffix,num,work,hint,outro]=scenarios[route]
-    const title=any(['雪鹿','云松','晨星','白桦','银杏','暖月','星灯','落枫','松果','赤狐','鸣钟','河湾'])+suffix
-    const facilities=townAfter(n),buildings=townAfter(n-1)
-    const upgrade=projects.find(([key])=>buildings[key]!==facilities[key])?.[0]
-    const task={...work}
-    if(upgrade)task[upgrade]=1
-    const intro=upgrade?'扩建'+labels[upgrade]+'，'+hint:hint
-    const rest=route==='meadow',tier=rest?0:upgrade?3:int(1,3)
-    const e=reach(n),box=bounds(e),trees=pines.slice()
-    for(const [required,x,y,size] of outlying)if(e>=required)trees.push([x,y,size])
-    const occupied=[...trees,...plots,hearth,spawn]
-    const clear=(point,min=108)=>Math.abs(point[1]-572)>23&&occupied.every(site=>distance(point,site)>=min)
-
-    // 最远的营救点沿新开雪线布置。给角色和触控保留 45 像素落脚区。
-    // 特大地图只在东西两侧放远端营救点，另外的人分布在回营途中或营地近处。
-    const horizontal=e>720||route==='river'||rnd()<.55
-    const flip=rnd()<.5
-    const edge=horizontal?(flip?box.left+45:box.right-45):(flip?box.top+45:box.bottom-45)
-    const along=horizontal?hearth[1]:hearth[0]
-    const options=permute([-311,-260,-212,-169,-97,-52,0,52,97,169,212,260,311],rnd)
-    const frontier=options.map(offset=>horizontal?[edge,along+offset]:[along+offset,edge]).find(p=>clear(p))
-    const guests=[],travelers=permute(names,rnd)
-    function addVisitor(p,i){
-      const lost=i<(route==='mist'?2:task.beacon?1:0)
-      const cost=rest?2:int(2,tier>=2&&i===0?4:3)
-      guests.push([p[0],p[1],cost,travelers[i],lost])
-      occupied.push(p)
-    }
-    addVisitor(frontier,0)
-    // 先找开阔的近路位置，必要时在营地周边逐格找位置，绝不把人放进树或地基。
-    for(let i=1;i<num;i++){
-      let point
-      for(let j=0;j<48&&!point;j++){
-        const p=[int(-166,620),int(14,846)]
-        if(clear(p)&&trailLength(p,hearth)<(rest?406:598))point=p
-      }
-      for(let y=24;y<=840&&!point;y+=32)for(let x=-156;x<=610&&!point;x+=32){
-        if(clear([x,y]))point=[x,y]
-      }
-      addVisitor(point,i)
-    }
-    const ice=copy(permanentIce)
-    if(route==='river'||(!rest&&rnd()<.48)){
-      for(const q of route==='river'?[.41,.79]:[.66]){
-        const x=hearth[0]+q*(frontier[0]-hearth[0]),y=hearth[1]+q*(frontier[1]-hearth[1])
-        ice.push(horizontal?[x,y,int(23,42),int(72,114)]:[x,y,int(80,130),int(22,33)])
+    const rocks=[]
+    for(let i=0;i<Math.floor(w/7);i++){
+      const x=i%2?1+Math.floor(r()*4):w-2-Math.floor(r()*4),y=Math.floor(3+r()*(h-6))
+      if(Math.abs(y-river(x))<4||origin.some(p=>Math.hypot(x-p.x,y-p.y)<11))continue
+      for(let j=0;j<6;j++){
+        const u=x+Math.floor(r()*3)-1,v=y+Math.floor(r()*3)-1
+        if(inside(u,v)&&!grid[v*w+u]){grid[v*w+u]=2;rocks.push({x:u,y:v})}
       }
     }
-    const sky=rest?'sun':route==='mist'?any(['night','dusk']):any(['sun','blush','haze','night','dusk'])
-    const temp=-int(19+5*tier,27+6*tier)
-    const heat=route==='ember'?int(26,34):int(65,84)
-    const wood=route==='ember'?2:rest?1:0
-    const loss=Number((3.22+tier*.49+rnd()*.49).toFixed(2))
-    const storm=[]
-    let next=int(14,20)
-    const weather=rest?0:route==='watch'?3:route==='ember'?2:int(1,3)
-    for(let j=0;j<weather;j++){
-      const duration=int(6,9+tier)
-      storm.push([next,duration])
-      next+=duration+int(10,16)
+    function seedLand(){
+      s.nodes=[];s.posts=[];s.bridges=bridges
+      const node=(kind,x,y,stock)=>{
+        if(!inside(x,y)||s.nodes.some(n=>Math.hypot(n.x-x,n.y-y)<.86))return
+        if(kind!=='fish'&&grid[index(x,y)])return
+        const a={id:s.next++,kind,x,y,stock,capacity:stock}
+        s.nodes.push(a)
+      }
+      for(const [side,p] of home.entries()){
+        const d=side?-1:1
+        for(const [kind,dx,dy,amount] of [['food',3,2,720],['gold',-5,-2,1450],['stone',5,-2,1300],['wood',-4,2,350],['wood',4,-4,350]]){
+          const ax=p.x+dx*d,ay=p.y+dy*d
+          node(kind,ax,ay,amount)
+          if(kind==='wood')for(let i=0;i<6;i++)node(kind,ax+(i%3-1)*d,ay+(1+Math.floor(i/3))*d,310)
+        }
+        for(let i=0;i<29;i++){
+          const x=2+Math.floor(r()*(w-4)),y=side?2+Math.floor(r()*(mid-5)):h-3-Math.floor(r()*(mid-5))
+          if(dist(p,{x,y})<8||Math.abs(y-river(x))<4.5||bridges.some(b=>dist(b,{x,y})<5))continue
+          const kind=['wood','wood','stone','gold','food'][i%5]
+          node(kind,x,y,kind==='wood'?380:850)
+          if(kind==='wood')for(let j=0;j<10;j++)node(kind,x+Math.round(r()*4)-2,y+Math.round(r()*4)-2,350)
+        }
+      }
+      for(const b of bridges){
+        s.posts.push({id:s.next++,x:b.x,y:b.y-3,owner:-1,value:0,contested:false})
+        for(const d of [-1,1])if(!deck(b.x+3*d))node('fish',b.x+3*d,river(b.x+3*d),540)
+      }
+      for(let x=2;x<w-1;x+=4)if(!deck(x))node('fish',x,river(x),600)
     }
-    const hold=route==='watch'?storm.at(-1)[0]+storm.at(-1)[1]:0
-    const feed=route==='ember'?2:rest||route==='store'?1:0
-    const travel=guests.reduce((sum,p)=>sum+trailLength(p,hearth),0)
-    const par=Math.ceil(Math.max(hold+14,19+travel/141+num*3.5+Object.keys(task).length*4+(upgrade?9:0)+ice.length*1.4))
-    const bonus=trailLength(frontier,hearth)>900?3:2
-    const start={rank:lastRank,buildings,residents,heat,wood}
-    return {
-      title,sky,temp,loss,heat,wood,rank:lastRank,facilities,task,start,
-      raidAt:rest?0:Math.min(24,Math.floor(par*.36)),
-      commission:route==='river'?['乘雪橇救人','sledRescue',2]:
-        route==='mist'?['灯火下迎接旅人归营','litHome',2]:
-        route==='convoy'?['用热汤救人','soupRescue',3]:
-        route==='ember'?['首场暴雪前添柴','fed',2,storm[0][0]]:
-        route==='watch'?['伙房累计送汤','meals',2]:['备料岗累计送木','timber',rest?1:2],
-      feed,hold,par,storm,ice,intro,outro,route,
-      ...common(e,trees,plots,guests,bonus)
+    if(!s.nodes)seedLand()
+    function cells(b,fn){
+      const left=Math.round(b.x-(b.size-1)*.5),top=Math.round(b.y-(b.size-1)*.5)
+      for(let y=top;y<top+b.size;y++)for(let x=left;x<left+b.size;x++)fn(x,y)
     }
+    let revision=0
+    function rebuild(){
+      blocks.fill(null)
+      for(const b of s.buildings)if(b.hp>0&&b.type!=='farm'&&b.type!=='trap')cells(b,(x,y)=>{if(inside(x,y))blocks[y*w+x]=b})
+      revision++
+    }
+    rebuild()
+    const pass=(b,side)=>!b||b.hp<=0||b.type==='gate'&&b.built&&(b.side===side?!b.locked:b.open)
+    function free(x,y,side){
+      if(!inside(x,y))return false
+      const k=index(x,y)
+      return grid[k]!==1&&grid[k]!==2&&pass(blocks[k],side)
+    }
+    function nearest(p,side,radius=8){
+      for(let r=0;r<=radius;r++)for(let j=-r;j<=r;j++)for(let i=-r;i<=r;i++){
+        if(Math.max(Math.abs(i),Math.abs(j))!==r)continue
+        const x=Math.round(p.x+i),y=Math.round(p.y+j)
+        if(free(x,y,side))return {x,y}
+      }
+      return null
+    }
+    // An A* search charges hostile walls their expected breach time. Open gates
+    // are a shortcut. Neither side can walk through a closed diagonal corner.
+    const prev=new Int32Array(w*h),cost=new Float32Array(w*h),closed=new Uint8Array(w*h)
+    const dx=[0,1,0,-1,1,-1,1,-1],dy=[-1,0,1,0,-1,-1,1,1]
+    // Buildings and gates change the connected terrain. The two sides may
+    // have different routes through a gate. Diagonal moves never cut corners.
+    const regions=[new Uint16Array(w*h),new Uint16Array(w*h)],builtAt=[-1,-1]
+    function reachable(a,b,reach){
+      if(range(a,b)<=reach)return true
+      const side=a.side,ids=regions[side]
+      if(builtAt[side]!==revision){
+        ids.fill(0)
+        let tag=0
+        for(let k=0;k<ids.length;k++){
+          if(ids[k]||!free(k%w,Math.floor(k/w),side))continue
+          ids[k]=++tag;prev[0]=k
+          for(let i=0,n=1;i<n;i++){
+            const p=prev[i],x=p%w,y=Math.floor(p/w)
+            for(let j=0;j<4;j++){
+              const tx=x+dx[j],ty=y+dy[j],t=ty*w+tx
+              if(!ids[t]&&free(tx,ty,side)){ids[t]=tag;prev[n++]=t}
+            }
+          }
+        }
+        builtAt[side]=revision
+      }
+      const start=ids[index(a.x,a.y)],r=reach+(b.size||0)*.5
+      if(!start)return false
+      for(let y=Math.max(0,Math.ceil(b.y-r));y<=Math.min(h-1,b.y+r);y++)
+        for(let x=Math.max(0,Math.ceil(b.x-r));x<=Math.min(w-1,b.x+r);x++)
+          if(ids[y*w+x]===start&&range({x,y},b)<=reach)return true
+      return false
+    }
+    function find(a,b,reach,attack){
+      const side=a.side,k0=index(a.x,a.y),heap=[],path=[]
+      if(!Number.isInteger(k0)||k0<0||k0>=w*h)return path
+      const limit=Math.max(.18,reach)
+      cost.fill(1e7);prev.fill(-1);closed.fill(0)
+      function add(k,g){
+        const x=k%w,y=(k/w)|0
+        cost[k]=g
+        const v={k,f:g+Math.hypot(x-b.x,y-b.y)}
+        let i=heap.length
+        while(i>0){
+          const j=(i-1)>>1
+          if(heap[j].f<=v.f)break
+          heap[i]=heap[j];i=j
+        }
+        heap[i]=v
+      }
+      add(k0,0)
+      let best=k0,near=Infinity
+      while(heap.length){
+        const {k}=heap[0],last=heap.pop()
+        if(heap.length){
+          let i=0
+          while(i*2+1<heap.length){
+            let j=i*2+1
+            if(j+1<heap.length&&heap[j+1].f<heap[j].f)j++
+            if(last.f<=heap[j].f)break
+            heap[i]=heap[j];i=j
+          }
+          heap[i]=last
+        }
+        if(closed[k])continue
+        closed[k]=1
+        const x=k%w,y=(k/w)|0,d=range({x,y},b)
+        if(d<near){best=k;near=d}
+        if(d<=limit)break
+        for(let i=0;i<8;i++){
+          const nx=x+dx[i],ny=y+dy[i]
+          if(!inside(nx,ny))continue
+          const v=ny*w+nx
+          if(closed[v]||grid[v]===1||grid[v]===2)continue
+          const ob=blocks[v],barrier=!pass(ob,side)
+          if(barrier&&(!attack||ob.side===side))continue
+          if(i>3&&(!free(x,ny,side)||!free(nx,y,side)))continue
+          const t=cost[k]+(i>3?1.4142:1)+(barrier?4+Math.min(26,ob.hp/34):0)
+          if(t>=cost[v]-.001)continue
+          prev[v]=k;add(v,t)
+        }
+      }
+      for(let n=best;n!==k0&&n>=0;n=prev[n])path.push(n)
+      return path
+    }
+    function walk(a,b,reach,dt,attack=false,speed=a.speed){
+      a.block=0
+      if(range(a,b)<=reach){a.walking=false;return true}
+      const key=index(b.x,b.y)*2+Number(attack)
+      if(a.routeGoal!==key||a.routeRev!==revision||!a.path||a.routeReach!==reach||(!a.path.length&&a.retryAt<s.time)){
+        a.routeGoal=key;a.routeRev=revision;a.routeReach=reach
+        a.path=find(a,b,reach,attack);a.retryAt=s.time+1.5
+      }
+      const step=a.path[a.path.length-1]
+      if(step===undefined){
+        a.walking=false
+        // A sub-tile start can share the final grid cell without actually
+        // touching the target. Finish the remaining fraction of the step.
+        let anchor={x:Math.round(a.x),y:Math.round(a.y)}
+        if(range(anchor,b)>reach&&!b.size&&dist(a,b)<1.25&&free(b.x,b.y,a.side))anchor=b
+        if(range(anchor,b)<=reach&&free(anchor.x,anchor.y,a.side)){
+          const v=Math.min(1,dt*speed/Math.max(.01,dist(a,anchor)))
+          a.x+=(anchor.x-a.x)*v;a.y+=(anchor.y-a.y)*v
+          a.walking=v<1
+        }
+        return range(a,b)<=reach
+      }
+      if(!pass(blocks[step],a.side)){a.block=blocks[step].id;a.walking=false;return false}
+      const x=step%w,y=Math.floor(step/w),len=Math.max(.001,Math.hypot(x-a.x,y-a.y)),v=Math.min(1,speed*dt/len)
+      if(Math.abs(x-a.x)>.05)a.face=x>a.x?1:-1
+      a.x+=(x-a.x)*v;a.y+=(y-a.y)*v;a.walking=true
+      if(v===1)a.path.pop()
+      return range(a,b)<=reach
+    }
+    return {w,h,mid,home,grid,blocks,rocks,bridges,river,deck,inside,index,cells,free,nearest,rebuild,walk,find,reachable}
   }
-
-  return {levels,expedition,river,inRiver,bridgeAt,bridges}
+  return {create,valley,ages,nations,difficulties,range,dist}
 })()
-
-const FrostLevels=FrostMap.levels
-function FrostEndless(number){return FrostMap.expedition(number)}

@@ -35,9 +35,21 @@ try{
  await page.screenshot({path:join(dest,'grid.png'),fullPage:true})
  assert.equal(requests.length,0)
  const clips=await page.evaluate(()=>games)
+ assert.equal(clips.reduce((n,g)=>n+(g.count||0),0),148)
+ assert.equal(clips.find(g=>g.id==='01').start,56)
+ assert.equal(clips.find(g=>g.id==='02').start,9)
  let count=0
  for(const [i,g] of clips.entries()){
    const sel='[data-game="'+i+'"]'
+   const cardHref=await page.locator(sel+' .actions a').evaluate(b=>b.href)
+   if(g.id==='15'){
+     assert.equal(g.title,'帝国之冬')
+     assert.equal(g.count,null)
+     assert.equal(g.start,null)
+     assert.equal(new URL(cardHref).search,'')
+     assert.doesNotMatch(await page.locator(sel).innerText(),/关|无尽|守夜|模式/)
+   }else assert.equal(new URL(cardHref).search,'?level='+g.start)
+   links.add(cardHref)
    const target=page.locator(sel+(i%2?' .actions button':' .poster'))
    await target.click()
    await page.waitForFunction(()=>document.querySelector('dialog').open&&document.querySelector('video').currentTime>0)
@@ -48,6 +60,10 @@ try{
    assert.equal(status.free,i===0)
    assert.equal(status.t,g.duration)
    assert(existsSync(fileURLToPath(status.src)))
+   if(g.id==='15'){
+     assert.equal(await page.locator('#home').isVisible(),false)
+     assert.equal(await page.locator('#home').evaluate(b=>b.href),cardHref)
+   }
    if(!i){
      await check('dialog')
      await page.screenshot({path:join(dest,'dialog.png')})
@@ -59,8 +75,10 @@ try{
      const record=await page.evaluate(()=>{player.pause();return {href:launch.href,chapter:active}})
      assert.equal(record.chapter,j)
      const q=new URL(record.href).searchParams
-     if(typeof scene==='number')assert.equal(q.get('level'),String(scene))
-     else assert.equal(q.toString(),scene)
+     if(g.id==='15'){
+       assert.equal(record.href,cardHref)
+       assert.match(await page.locator('dialog .play').innerText(),/进入冬河王城/)
+     }else assert.equal(q.get('level'),String(scene))
      links.add(record.href)
      count++
    }
@@ -78,7 +96,7 @@ try{
    await checkSize('dialog '+width)
    if([280,390,568,906].includes(width))await page.screenshot({path:join(dest,'movie-'+width+'.png')})
    await page.locator('dialog .chapters button').last().tap()
-   await page.waitForFunction(()=>document.querySelector('video').currentTime>84)
+   await page.waitForFunction(t=>document.querySelector('video').currentTime>=t-.02,clips[0].chapters.at(-1)[0])
    const video=await page.locator('video').boundingBox()
    assert(video.y>0&&video.y+video.height<=height,'选择片段时播放器离开了画面')
    await page.locator('dialog form button').tap()
@@ -89,12 +107,15 @@ try{
  for(const href of links){
    const u=new URL(href);u.searchParams.set('check','')
    await page.goto(u.href)
-   const i=await page.evaluate(()=>{lab.advance(2);return {index:lab.api.level,count:lab.cfg.levels.length}})
-   if(u.searchParams.has('build'))assert.equal(i.index,-1)
+   const i=await page.evaluate(()=>{lab.advance(2);return {index:lab.api.level,count:lab.cfg.levels?.length,session:lab.cfg.session?.title}})
+   if(i.session){
+     assert.equal(i.session,'冬河王城')
+     assert.deepEqual([...u.searchParams.keys()],['check'])
+   }else if(u.searchParams.has('build'))assert.equal(i.index,-1)
    else if(u.searchParams.has('level'))assert.equal(i.index+1,+u.searchParams.get('level'))
    else if(u.searchParams.has('endless'))assert.equal(i.index+1-i.count,+u.searchParams.get('endless'))
    else assert.equal(i.index,0)
  }
  assert.deepEqual(issues,[])
- console.log('离线实机页通过',clips.length,'段视频',count,'个片段',links.size,'个关卡入口，12 种视口，键盘、触摸与中文字幕')
+ console.log('离线实机页通过',clips.length,'段视频',count,'个片段',links.size,'个试玩入口，12 种视口，键盘、触摸与中文字幕')
 }finally{await browser.close()}

@@ -1,9 +1,9 @@
 'use strict'
-// 第一次失效由弹性求解器决定。此后以 3 米/格、kg、秒交给 Planck，
+// 桥面无法通行后，才以 3 米/格、kg、秒交给 Planck，
 // 保留原来的关节、车辆惯性和路基。与主画面一样，x 向右、y 向下。
 const Collapse=(()=>{
  const {World,Vec2:V,Box,Circle,Polygon,RevoluteJoint,RopeJoint,WheelJoint}=planck
- const {id,key}=Truss
+ const {id,key,isDeck}=Truss
  const cell=3, step=1/240, gravity=9.80665
  const ROCK=1, PANEL=2, TRUCK=4, FRAME=8, CHIP=16
  const clamp=(x,a,b)=>Math.max(a,Math.min(b,x))
@@ -13,6 +13,8 @@ const Collapse=(()=>{
  // 线重兜底值、断面半厚、摩擦、恢复系数、碎屑配色。
  const stock={
    deck:[.057,.20,.83,.032,'#566679','#b1c0c6'],
+   box:[.099,.27,.83,.032,'#7bc9ea','#2673a7'],
+   prestress:[.134,.28,.83,.032,'#e7dacc','#a86532'],
    wood:[.024,.13,.64,.18,'#ffb249','#ab5721'],
    iron:[.024,.16,.38,.075,'#73dcff','#2379ac'],
    rope:[.008,.043,.47,.015,'#d8b9f6','#794394'],
@@ -21,6 +23,9 @@ const Collapse=(()=>{
    pier:[.12,.28,.77,.023,'#c8c5be','#747276']
  }
  function create(l,bars,probe,mark,truckX,k=l.scale){
+   // 不重建此前掉落的构件。只为车轮下当场断开的路板生成碎片。
+   if(probe.removed?.size)bars=bars.filter((b,i)=>!probe.removed.has(i)||
+     b===mark.b&&probe.failure.time===probe.time)
    const world=new World(V(0,gravity))
    world.setContinuousPhysics(true)
    const profiles=typeof Dynamics!=='undefined'?Dynamics.profiles:null
@@ -92,7 +97,7 @@ const Collapse=(()=>{
    // 路面和轮胎同处交通平面。跨过车身的上弦、拉索及拱顶位于
    // 两侧，不能把正常行驶的车辆弹飞。桥下实体则能接住坠落的车。
    function fixture(body,u,v,part){
-     const {m,b,a,z,mass}=part,deck=m==='deck',s=stock[m]
+     const {m,b,a,z,mass}=part,deck=isDeck(m),s=stock[m]
      const length=Math.max(.015,dist(u,v))
      const ux=(v.x-u.x)/length,uy=(v.y-u.y)/length
      const r=deck?lift:Math.min(s[1],length*.36)
@@ -178,7 +183,7 @@ const Collapse=(()=>{
    // 碎屑持续参与碰撞。取构件自身的速度和弹性能方向施加短促回弹，
    // 使用端点种子，重试同一个结构时，同一块碎片沿相同轨迹飞出。
    function gravel(b,p,v){
-     const m=b[2],timber=m==='wood',metal=m==='iron'||m==='post'||m==='rope'
+     const m=b[2],timber=m==='wood',metal=m==='iron'||m==='post'||m==='rope'||m==='box'
      let seed=(id(b[0])^Math.imul(id(b[1]),8713))>>>0
      const random=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296)
      const n=m==='pier'?10:m==='rope'?4:7
@@ -242,7 +247,7 @@ const Collapse=(()=>{
    let weak=null,weakPin=null
    if(mark.type==='weak'){
      const x=mark.point[0]
-     const candidates=bars.filter(b=>b[2]==='deck'&&(b[0][0]===x||b[1][0]===x))
+     const candidates=bars.filter(b=>isDeck(b[2])&&(b[0][0]===x||b[1][0]===x))
      weak=candidates.find(b=>Math.max(b[0][0],b[1][0])>x)||candidates[0]
      if(weak)weakPin=joint(weak[0][0]===x?weak[0]:weak[1])
      if(weakPin?.pinned)weak=null
@@ -262,8 +267,10 @@ const Collapse=(()=>{
    }
    // 自由工地读档后每个截面都有独立的 arc 数组，按几何归组。
    // 被拱脚分段的同一根立柱也保持整体，柱脚仍然固结在岩面。
+   // 箱梁和预应力梁混接时保持刚接，普通路面、断口与支座分隔各段。
+   const continuous=m=>m==='arch'||m==='pier'||m==='box'||m==='prestress'
    const spans=new Map()
-   for(const part of pieces)if(part.m==='arch'||part.m==='pier'){
+   for(const part of pieces)if(continuous(part.m)){
      for(const end of [part.a,part.z])if(end&&!end.pinned){
        if(!spans.has(end))spans.set(end,[])
        spans.get(end).push(part)
@@ -274,9 +281,9 @@ const Collapse=(()=>{
      if(done.has(part))continue
      const group=[part]
      done.add(part)
-     if(part.m==='arch'||part.m==='pier')for(const item of group){
+     if(continuous(part.m))for(const item of group){
        for(const end of [item.a,item.z])for(const next of spans.get(end)||[]){
-         if(done.has(next)||item.m!==next.m)continue
+         if(done.has(next)||item.m!==next.m&&!(isDeck(item.m)&&isDeck(next.m)))continue
          const a=item.b.arc,b=next.b.arc
          if(a&&b&&(key(a)!==key(b)||a[2]!==b[2]))continue
          done.add(next);group.push(next)
@@ -377,7 +384,7 @@ const Collapse=(()=>{
      c.save()
      for(const {fracture,body,tip,back,m} of broken)if(fracture){
        const [x,y]=project(coord(body.getWorldPoint(tip)))
-       const timber=m==='wood',stone=m==='pier'||m==='deck'
+       const timber=m==='wood',stone=m==='pier'||m==='deck'||m==='prestress'
        const width=m==='arch'?clamp(.36*k,12.3,16.6):m==='pier'?clamp(.39*k,12.8,19):
          m==='post'?clamp(.19*k,6.4,9):timber?11:12
        const r=width*.44

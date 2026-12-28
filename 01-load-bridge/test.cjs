@@ -1,7 +1,7 @@
 'use strict'
 // COUNT=1200 FLOW_COUNT=1200 node 01-load-bridge/test.cjs
 // --logic-only runs the geometry and actual moving-load solver in Node.
-// --browser-only draws the solutions through Chrome's input dispatch.
+// --browser-only draws the solutions through Chrome or Playwright's Chromium.
 const assert=require('node:assert/strict')
 const {pathToFileURL}=require('node:url')
 const path=require('node:path')
@@ -12,6 +12,8 @@ global.Traffic=require('./traffic.js')
 const T=global.Truss,Traffic=global.Traffic
 const levels=require('./levels.js')
 const Dynamics=require('./dynamics.js')
+const channel=process.argv.includes('--chromium')?undefined:'chrome'
+const browserName=channel?'Chrome':'Chromium'
 const big=[1000000,2147483647,4294967296,1e12,999999999999999,9007199254740000]
 const boundary=[17330,61736] // Pass close to the top of a ledge at a shared arch/pier support.
 // Values shown by the game for level 16. The peak display rounds upwards.
@@ -40,7 +42,7 @@ function jobs(l){
   return l.solution.filter(b=>existing.get(T.key(b))!==b[2])
 }
 function parts(l,[a,b,tool,rise]){
-  if(tool==='deck')return T.pave(l,a[0],b[0])
+  if(T.isDeck(tool))return T.pave(l,a[0],b[0],tool)
   if(tool==='arch')return T.arch(l,a,b,rise)
   return [[a,b,tool]]
 }
@@ -116,7 +118,7 @@ function checkSite(l,which){
     }
   }
   const paved=T.pave(l)
-  matching(paved,l.solution.filter(b=>b[2]==='deck'),which+' 参考路面缺段或没有沿高程铺设')
+  matching(paved,l.solution.filter(b=>T.isDeck(b[2])).map(([a,b])=>[a,b,'deck']),which+' 参考路面缺段或没有沿高程铺设')
   matching(paved,T.pave(l,l.span,0),which+' 反向铺路有差异')
   const coords=new Map()
   for(const b of l.solution){
@@ -156,14 +158,16 @@ function checkSite(l,which){
     const added=parts(l,stroke)
     assert.ok(added.length,stage+' 无构件生成')
     matching(added,parts(l,orient(stroke)),stage+' 反向拖放结构不同')
-    if(tool==='deck'){
+    if(T.isDeck(tool)){
       assert.ok(point(a,T.deck(l,a[0]))&&point(b,T.deck(l,b[0])),stage+' 沿路面虚线两端落点错误')
       assert.equal(added.length,Math.abs(a[0]-b[0]))
     }
     if(tool==='pier'){
       const x=a[0],floor=T.floor(l,x),deck=T.deck(l,x)
       assert.ok(x===b[0]&&floor,stage+' 桥墩缺固定地基或不是竖直方向')
-      assert.ok(point(a,floor)&&point(b,deck)||point(b,floor)&&point(a,deck),stage+' 桥墩没有连通基础与路面')
+      const tower=point(a,deck)&&b[1]<deck[1]
+      if(tower)assert.ok(bars.some(([p,q,m])=>m==='pier'&&point(p,floor)&&point(q,deck)),stage+' 塔柱缺少支承它的桥墩')
+      else assert.ok(point(a,floor)&&point(b,deck)||point(b,floor)&&point(a,deck),stage+' 桥墩没有连通基础与路面')
     }
     if(tool==='arch')checkArch(l,stroke,added,stage)
     const changed=apply(bars,added)
@@ -234,7 +238,64 @@ function migration(){
   assert.equal(previous.current,levels.length)
   assert.equal(previous.campaign,22)
   assert.deepEqual(previous.records,{22:{stars:3},[levels.length]:{stars:1},[levels.length+41]:{stars:2}})
-  console.log('01 旧 15 关、23 关存档迁移与重复打开通过')
+  const latest={bridgeCount:40,records:{39:{stars:3},40:{stars:2},81:{stars:1}},current:81,campaign:39}
+  workshop.migrate(latest)
+  workshop.migrate(latest)
+  assert.equal(latest.current,levels.length+41)
+  assert.equal(latest.campaign,39)
+  assert.deepEqual(latest.records,{39:{stars:3},[levels.length]:{stars:2},[levels.length+41]:{stars:1}})
+  console.log('01 旧 15 关、23 关、40 关存档迁移与重复打开通过')
+}
+
+function longSpans(){
+  const site=levels[55],p=x=>T.deck(site,x)
+  const steps=[[p(0),p(24),'deck'],[p(3),p(20),'box'],[p(9),p(13),'deck'],[p(10),p(12),'prestress']]
+  const solution=steps.reduce((bars,step)=>apply(bars,parts(site,step)),[])
+  const sketch={...site,steps,solution}
+  let bars=[]
+  for(let i=0;i<=steps.length;i++){
+    const next=T.guide(sketch,bars)
+    if(!next)break
+    const draft=T.propose(sketch,bars,orient(next))
+    assert.ok(!draft.err,draft.err)
+    assert.equal(draft.amount,T.total(draft.next)-T.total(bars))
+    bars=draft.next
+  }
+  matching(solution,bars,'多次覆盖的桥面不能按提示重建')
+  assert.equal(T.guide(sketch,bars),undefined)
+  for(const l of levels.slice(40,56)){
+    assert.ok(l.span>=14&&l.span<=24&&l.steps.length&&l.vehicles.length>=4&&l.design?.length===3,l.title+' 缺大型工地要素')
+    assert.ok(l.solution.some(b=>b[2]==='box'),l.title+' 缺连续箱梁')
+    const schedule=Traffic.schedule(l)
+    assert.equal(schedule.quota,l.span<=16?12:l.span<=20?14:16)
+    const convoy=Array.from({length:schedule.quota},()=>schedule.next()).slice(-l.vehicles.length-1,-1)
+    for(const [i,truck] of convoy.entries()){
+      assert.ok(close(truck.weight,Math.round(10*l.vehicles[i]*l.flowScale)/10),l.title+' 重车次序改变')
+      if(i)assert.ok(close(truck.offset-convoy[i-1].offset,l.gap),l.title+' 车距改变')
+    }
+  }
+  assert.equal(site.span,24)
+  assert.equal(site.tools.length,8)
+  for(const m of site.tools)assert.ok(site.solution.some(b=>b[2]===m),'末关缺少'+m)
+  // The prestressed center is what earns the safety star on these two sites.
+  // Keep all other supports, including the arc and its shared joint identity.
+  for(const l of [levels[41],site]){
+    const deck=m=>T.propose(l,l.solution,[T.deck(l,0),T.deck(l,l.span),m])
+    const box=l.solution.map(([a,b,m],i)=>m==='prestress'?[a,b,'box']:l.solution[i])
+    assert.ok(T.total(box)<l.goal)
+    for(const run of [Dynamics.benchmark,Dynamics.convoy]){
+      const result=run(l,box)
+      assert.ok(result.pass&&result.peak>l.safety,l.title+' 全换箱梁应能通车，但失去安全星')
+      assert.ok(!run(l,deck('deck').next).pass,l.title+' 普通路面不能独立承受长跨')
+    }
+    if(l===levels[41]){
+      const pre=deck('prestress')
+      assert.ok(!pre.err&&T.total(pre.next)<=l.budget)
+      assert.equal(Dynamics.benchmark(l,pre.next).reason,'shear','墩顶全换预应力梁应触发剪切破坏')
+      assert.equal(Dynamics.convoy(l,pre.next).reason,'bending','车流工况应触发弯曲超限')
+    }
+  }
+  console.log('01 大型工地、三种桥面连续换料、抗剪与重车次序通过')
 }
 
 function joints(){
@@ -302,7 +363,7 @@ function compareRises(){
 function convoyProof(l,name){
   const sequence=Traffic.schedule(l),replay=Traffic.schedule(l)
   const {quota,ceiling,maximum}=sequence
-  assert.ok(Number.isInteger(quota)&&quota>=6&&quota<=10,name+' 通行目标无效')
+  assert.ok(Number.isInteger(quota)&&quota>=6&&quota<=(l.span>12?16:10),name+' 通行目标无效')
   assert.ok(ceiling>0&&maximum>ceiling,name+' 车流载重范围无效')
   let last=-Infinity,early=0,late=0
   const weights=new Set()
@@ -363,7 +424,7 @@ function measuredSpacing(l,bars){
     }while(!state.failure&&state.passed<quota)
     if(!state.failure)assert.deepEqual([...seen.values()],weights,l.title+' 对照车次或顺序缺失')
     const {peak,maxSupportedLoad,maxSag,maxOnBridge}=driver.stats
-    return {peak,maxSupportedLoad,maxSag,maxOnBridge,passed:state.passed,reason:state.failure?.type??null}
+    return {peak,maxSupportedLoad,maxSag,maxOnBridge,breaks:state.breaks,passed:state.passed,reason:state.failure?.type??null}
   }
   return {weights,packed:replay(packed),apart:replay(apart)}
 }
@@ -399,6 +460,7 @@ function spacingProof(){
 
 function analyze(count,flowCount){
   migration()
+  longSpans()
   compareRises()
   joints()
   spacingProof()
@@ -427,7 +489,7 @@ function analyze(count,flowCount){
     if(n)signatures.add(JSON.stringify([l.solution,l.start,l.vehicles,l.road,l.ground,l.rows,l.mode,l.gap]))
     if(!n&&process.argv.includes('--detail'))console.log(name,`${p.cost}/${l.goal} · ${(100*p.peak).toFixed(2)}%`,p.cause)
   }
-  assert.ok(levels.length>=40,'缺少设计课章节')
+  assert.ok(levels.length>=56,'缺少大型工地章节')
   for(const l of levels.slice(23,40)){
     assert.ok(l.design?.length===3&&l.design.every(s=>s.length),l.title+' 缺少设计课')
     assert.ok(l.budget<=l.goal*1.13,l.title+' 设计课预算过于宽松')
@@ -455,7 +517,7 @@ function analyze(count,flowCount){
 // Only the clock is advanced manually. All construction goes through input.
 async function inputs(){
   const {chromium}=require('../studio/node_modules/playwright')
-  const browser=await chromium.launch({channel:'chrome',headless:true})
+  const browser=await chromium.launch({channel,headless:true})
   try{
     const p=await browser.newPage({viewport:{width:432,height:800},hasTouch:true})
     const errors=[]
@@ -497,7 +559,7 @@ async function inputs(){
     const screen=pt=>evaluate(point=>{
       const [x,y]=lab.run.project(point)
       const box=document.getElementById('board').getBoundingClientRect()
-      return [box.left+x*box.width/432,box.top+y*box.height/800]
+      return [box.left+x*box.width/lab.api.width,box.top+y*box.height/lab.api.height]
     },pt)
     const tap=async pt=>p.touchscreen.tap(...await screen(pt))
     const middle=([a,b])=>[(a[0]+b[0])/2,(a[1]+b[1])/2]
@@ -561,7 +623,7 @@ async function inputs(){
         assert.ok(close(stamp,latest.grade.t),'回看未定位到实际验收时刻')
         await click('[data-peak]')
       }
-      if(![0,22].includes(level))return
+      if(![0,22,46].includes(level))return
       const l=levels[level],expected=measuredSpacing(l,earlierBars??await bars())
       assert.equal(await out.getAttribute('data-ready'),'false','切换试车记录后不应呈现上次对照')
       await click('#spacing > summary')
@@ -573,20 +635,21 @@ async function inputs(){
       }))
       const {weights,packed,apart}=expected
       const row=(name,render)=>[name,render(packed),render(apart)]
-      const result=v=>v.reason==='unsupported'?'缺撑':!v.reason?'通过':v.reason
+      const result=v=>({unsupported:'塌陷',tension:'路面拉断',gap:'缺路'}[v.reason]||v.reason||(v.breaks.length?'受损通过':'通过'))
       assert.deepEqual(table.rows,[
         ['前 '+weights.length+' 辆','原车距','逐辆过桥'],
         row('通行结果',v=>result(v)+' · '+v.passed+' 辆'),
         row('同桥最多',v=>v.maxOnBridge+' 辆'),
         row('峰值受力',v=>(v.peak*100).toFixed(1)+'%'),
         row('最高轮载',v=>v.maxSupportedLoad.toFixed(1)+' 吨力'),
-        row('最大挠度',v=>(v.maxSag*3000).toFixed(1)+' mm')
+        row('最大挠度',v=>(v.maxSag*3000).toFixed(1)+' mm'),
+        row('断裂构件',v=>v.breaks.length+' 件')
       ],l.title+' 原距、逐辆对照与独立复算不同')
       assert.equal(table.weights,'依次为 '+weights.join('、')+' 吨。',l.title+' 对照车重或顺序不符')
       await clock(30)
       await click('#spacing > summary')
       assert.equal(await out.isVisible(),false,'收起对照后仍可见')
-      if(process.argv.includes('--detail'))console.log('Chrome '+l.title+' 同序车距对照 ✓ '+table.rows[3].join(' / '))
+      if(process.argv.includes('--detail'))console.log(browserName+' '+l.title+' 同序车距对照 ✓ '+table.rows[3].join(' / '))
     }
 
     async function review({traffic,aborted=false,overloaded=false,costs,level}){
@@ -631,15 +694,23 @@ async function inputs(){
       if(member.i>=0){
         assert.ok(shown.includes((member.stress>=0?'受拉 ':'受压 ')+Math.abs(member.stress).toFixed(1)+' MPa'),
           '峰值构件轴向应力或正负号不符')
-        if(member.bend>.0005){
-          const axial=100*Math.max(0,member.p-member.bend)
+        if(member.bend>.0005||member.shear!=null){
+          const axial=100*member.axial
           assert.ok(shown.includes('('+axial.toFixed(1)+'%)'),'最吃力构件的轴力占用不符')
           assert.ok(shown.includes('弯曲占用 '+(member.bend*100).toFixed(1)+'%'),'最吃力构件的弯曲占用不符')
+          if(member.shear!=null)assert.ok(shown.includes('剪力占用 '+Number((member.shear*100).toFixed(1))+'%'),'剪力占用不符 '+shown)
         }
       }
       await spacingPanel(level,latest)
       assert.equal(await p.locator('svg.scan polyline').count(),1)
       assert.equal(await p.locator('svg.scan path[stroke="#ffcf50"]').count(),1)
+      if(level===46){
+        await series.press('End')
+        assert.equal(await p.locator('svg.scan [data-broken]').count(),4)
+        assert.match(await p.locator('#trail-note').textContent(),/共断 4 件/)
+        await series.press('Home')
+        assert.equal(await p.locator('svg.scan [data-broken]').count(),0)
+      }
       if(latest.peakIndex){
         await series.press('Home')
         assert.equal(await series.inputValue(),'0','记录滑轨未响应键盘')
@@ -734,12 +805,12 @@ async function inputs(){
       }
       matching(actual,l.solution,label+' 实操与参考图不符')
       maxError=Math.max(maxError,await drive(label,l))
-      if(id===flatCount-1||id===22||id===levels.length-1){
+      if(id===flatCount-1||id===22||id===39||id===levels.length-1){
         await cmd('next')
         assert.equal(await evaluate(()=>lab.api.level),id+1,'章节顺序错误')
         assert.equal(await evaluate(()=>lab.api.endless),id===levels.length-1?1:0)
       }
-      if(process.argv.includes('--detail'))console.log('Chrome '+label+' ✓ '+schedule.length+' 笔')
+      if(process.argv.includes('--detail'))console.log(browserName+' '+label+' ✓ '+schedule.length+' 笔')
     }
 
     await load(0)
@@ -804,7 +875,7 @@ async function inputs(){
     await click('[data-traffic]')
     await reloadProof()
     assert.deepEqual(errors,[],'浏览器脚本异常')
-    console.log('01 Chrome 鼠标、触控、键盘、失败重试、拆除撤销和实车峰值比对通过',
+    console.log('01 '+browserName+' 鼠标、触控、键盘、失败重试、拆除撤销和实车峰值比对通过',
       {campaign:levels.length,endless:requested.length,strokes,groups:[...tested],maxError})
   }finally{await browser.close()}
 }
@@ -951,14 +1022,43 @@ async function trafficInputs({evaluate,clock,click,action,cmd,load,bars,select,d
       })
       assert.deepEqual(map,[q.peak,q.peak,true,l.solution.length,l.solution.length],label+' 拉压图未保留验收前的峰值帧')
     }
-    if([0,15,22].includes(id))await review({traffic:true,overloaded:id===22,level:id})
-    if(process.argv.includes('--detail'))console.log('Chrome '+label+' ✓ '+q.passed+' 辆达标，同桥 '+q.maxLoaded+' 辆')
+    if([0,15,22,41,55].includes(id))await review({traffic:true,overloaded:id===22,level:id})
+    if(process.argv.includes('--detail'))console.log(browserName+' '+label+' ✓ '+q.passed+' 辆达标，同桥 '+q.maxLoaded+' 辆')
   }
-  await load(0);await mode(true)
-  await click(button);await mode(false)
+  // Build a redundant bridge through the same gestures as a player.
+  // Damaged runs must reach the bank and leave the earlier three stars intact.
+  const site=levels[46]
+  const extras=[[0,1],[5,4],[5,6],[13,12]].map(([x,y])=>[T.floor(site,x),T.deck(site,y),'wood'])
+  for(const traffic of [true,false]){
+    await load(46)
+    if(!traffic)await click(button)
+    await mode(traffic)
+    for(const stroke of jobs(site).concat(extras)){await select(stroke);await draw(stroke)}
+    await consistent(site.solution.concat(extras),'可逐根失效的冗余斜撑')
+    await action('test')
+    if(traffic){
+      const q=await evaluate(trafficProbe,{until:'quota'})
+      assert.equal(q.passed,q.quota)
+      assert.equal(q.stars,1)
+      await action('finish')
+    }
+    await clock(1200)
+    const r=await evaluate(()=>({
+      result:lab.end,reason:lab.run.trials[0].reason,
+      count:lab.run.response.breaks.length,fall:!!lab.run.debris,
+      steps:[...new Set(lab.run.trials[0].series.map(d=>d.breaks.length))]
+    }))
+    assert.ok(r.result.won&&r.result.stars===1&&r.count===4&&!r.fall)
+    assert.equal(r.reason,'受损通过')
+    assert.deepEqual(r.steps,[0,1,2,3,4],'记录应保留每次局部断裂')
+    assert.match(r.result.detail,/已断 4 件/)
+    await review({traffic,level:46})
+  }
+  console.log('01 触控绘制四根冗余木撑，单轮、连续、验收与受损回看通过')
+  await load(0);await mode(false)
   await load(15);await mode(false)
   await load(0);await mode(false)
-  console.log('01 Chrome 变载车流、达标后持续试车、主动验收和超载保留成绩通过',
+  console.log('01 '+browserName+' 变载车流、达标后持续试车、主动验收和超载保留成绩通过',
     {campaign:levels.length,endless:requested.length,maxLoaded,maxFull,maxError,afterLimit})
 }
 
@@ -1093,7 +1193,7 @@ async function structureInputs({evaluate,clock,load,action,cmd,tool,select,draw,
     shallowBridge=apply(shallowBridge,parts(rock,s))
   }
   await consistent(shallowBridge,'按不同拱高搭建左右两跨')
-  assert.equal(Dynamics.benchmark(rock,shallowBridge).reason,'bending','过浅的右拱应产生弯曲失效')
+  assert.equal(Dynamics.benchmark(rock,shallowBridge).breaks[0].type,'bending','过浅的右拱应产生弯曲失效')
   await retry(rock,shallowBridge)
   await stroke(rock.steps.at(-1))
   await consistent(rock.solution,'只改变失效的右拱')

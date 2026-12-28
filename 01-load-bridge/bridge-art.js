@@ -170,10 +170,10 @@ const BridgeArt=(()=>{
  }
  // An abutment carries the approach road down to its matching rock
  // elevation. Its retaining wall is entirely outside the playable span.
- function approach(c,x,y,foot,side,k,pal,r,water){
-   const w=(side<0?x:432-x)+2,h=Math.max(0,foot-y)
+ function approach(c,x,y,foot,side,k,pal,r,water,width,height){
+   const w=(side<0?x:width-x)+2,h=Math.max(0,foot-y)
    c.save();c.translate(x,y);c.scale(side,1)
-   const bottom=802-y
+   const bottom=height+2-y
    c.save()
    c.beginPath();c.rect(0,0,w,bottom);c.clip()
    strata(c,0,0,w,bottom,pal,r)
@@ -216,8 +216,8 @@ const BridgeArt=(()=>{
  // These are fixed foundations, visually distinct from player-built piers.
  function shoe(c,x,y,k){
    // Keep the sloping bed legible between neighbouring shoes, even
-   // on the 25-pixel grid of the longest crossing.
-   const b=clamp(k*.347,9,17)-1,a=b-2.25,h=clamp(k*.29,10.7,14.8)
+   // on the tight grid of a long crossing.
+   const b=clamp(k*.347,5.5,17)-1,a=b-2.25,h=clamp(k*.29,7,14.8)
    c.save();c.translate(x,y)
    path(c,[-a,1,a,1,b+2,h+3,-b,h+3],'#11264365')
    path(c,[-a,1,a,1,b,h,-b,h],grad(c,0,h,'#bbc5c6','#768996','#54667a'),'#273f55',1.4)
@@ -227,7 +227,7 @@ const BridgeArt=(()=>{
    line(c,-b+1.2,h-1,b-1.2,h-1,'#b1bac3',1)
    c.restore()
  }
- function terrain(c,l,project,water,index=0){
+ function terrain(c,l,project,water,index=0,width=432,height=800){
    if(!l.ground)return
    const pal=seasons[l.mode]||seasons[0],r=rng(Math.imul(index+1,7829)^67491)
    const [x0,y0]=project([0,l.road[0]])
@@ -237,10 +237,43 @@ const BridgeArt=(()=>{
    const wall=i=>l.ground[i]==null?water:project([i,l.ground[i]])[1]
    c.save();c.lineJoin=c.lineCap='round'
    for(const profile of ledges(l,project))shelf(c,profile,water,pal,r,feet)
-   approach(c,x0,y0,wall(0),-1,k,pal,r,water)
-   approach(c,x1,y1,wall(l.span),1,k,pal,r,water)
+   approach(c,x0,y0,wall(0),-1,k,pal,r,water,width,height)
+   approach(c,x1,y1,wall(l.span),1,k,pal,r,water,width,height)
    for(const [x,y] of feet)shoe(c,x,y,k)
    c.restore()
+ }
+ // Extend the ridgelines to both banks without stretching the portrait sky.
+ function panorama(c,w,h,water,mood,seed){
+   const r=rng(seed*131+19),a=seasons[mood],night=mood===3
+   const sky=[['#1783dc','#91d9fe','#fdf0ba'],['#5655a6','#f89981','#ffeaba'],['#183d82','#6dbcf7','#ebf5ff'],['#102453','#315a98','#a7e1e9']][mood]
+   rect(c,0,0,w,water+1,0,grad(c,0,water*.88,...sky))
+   const sun=w*(seed%2?.21:.77),y=water*.31
+   dot(c,sun,y,145,Art.rad(c,sun,y,145,'#fff4cad9','#fff4ca00'))
+   dot(c,sun,y,33,night?'#eef9ff':'#fff8c9')
+   if(night)for(let i=0;i<180;i++)dot(c,r()*w,r()*water*.65,r()+.4,'#ffffff85')
+   for(let i=0;i<17;i++)Valley.clouds(c,r()*w,water*(.18+r()*.33),.5+r(),night?'#91c7ff1a':'#ffffff66')
+   for(let row=0;row<3;row++){
+     const color=a.rock[row+1]
+     c.globalAlpha=.55+row*.2
+     for(let x=-100;x<w+250;x+=135+r()*140){
+       const d=water*(.41+r()*.29-row*.095),base=water-d,b=d*(.72+r()*.52)
+       path(c,[x-b*1.2,water,x-b*.56,base+.47*d,x-b*.42,base+.43*d,x,base,x+b*.58,base+d*.61,x+b*.73,base+d*.64,x+b*1.16,water],color)
+       path(c,[x,base,x+b*.58,base+d*.61,x+b*.73,base+d*.64,x+b*1.16,water,x+b*.31,water,x-b*.07,base+d*.41],a.rock[row+2])
+       if(a.snow)path(c,[x,base,x+b*.32,base+d*.34,x+b*.13,base+d*.23,x+b*.18,base+d*.37,x-b*.02,base+d*.16,x-b*.2,base+d*.34,x-b*.15,base+d*.21,x-b*.39,base+d*.4],'#e3f6fd')
+     }
+   }
+   c.globalAlpha=1
+   for(let i=0;i<2;i++){
+     const color=a.leaf[i],ridge=[-10,water]
+     for(let x=-10;x<w+20;x+=9){
+       const y=water-11-(2-i)*(17+Math.cos(x/60)*6)-Math.pow(x/w*2-1,2)*water*.23
+       Valley.pine(c,x,y+4,10+r()*23,color,color,false)
+       ridge.push(x,y)
+     }
+     path(c,[...ridge,w+18,water],color)
+   }
+   rect(c,0,water,w,h-water,0,grad(c,water,h,night?'#205d8a':'#389dcc',a.shade))
+   for(let i=0;i<320;i++)rect(c,r()*w,water+r()*(h-water),7+r()*34,r()*1.8+.6,2,'#cef7ff39')
  }
  const hot=r=>r>.83?'#fa4134':r>.68?'#ffab21':r>.34?'#ffdc30':'#39da83'
  function warning(c,x,y,r){
@@ -291,9 +324,14 @@ const BridgeArt=(()=>{
  }
  function span(c,pixels,ratios,k){
    if(pixels.length<2)return
+   c.save()
+   if(k<25){
+     const q=k/25
+     c.scale(q,q);pixels=pixels.map(([x,y])=>[x/q,y/q]);k=25
+   }
    const steps=6,arc=contour(pixels,steps),end=arc.length-1
    const w=clamp(.36*k,12.3,16.6)
-   c.save();c.lineJoin='round'
+   c.lineJoin='round'
    // A detached half-cell has sawn ends. Rounded overhangs would
    // visually close the small gap at a fresh fracture.
    c.lineCap=pixels.length===2&&!ratios?'butt':'round'
@@ -359,14 +397,26 @@ const BridgeArt=(()=>{
    }
    c.restore()
  }
- function column(c,d,w){
-   const a=.45*w,b=.53*w,l=clamp(d*.14,3.8,9.8),shoulder=w*.78
+ function column(c,d,w,tower){
+   const a=(tower?.36:.45)*w,b=.53*w,l=clamp(d*.14,3.8,9.8),shoulder=w*(tower?.59:.78)
    const face=c.createLinearGradient(-b,0,b,0)
    for(const [t,s] of [[0,'#bbb7a9'],[.17,'#fff6d8'],[.5,'#e1dfcb'],[.8,'#adb0ad'],[1,'#748198']])face.addColorStop(t,s)
    path(c,[-a,0,a,0,b,d,-b,d],face,'#334359',1.75)
    if(d<12)return
    line(c,-a*.56,2,-b*.62,d-1,'#fff9dd',1.35)
    line(c,a*.57,1,b*.62,d-2,'#626e806b',1)
+   // Above the roadway, a tapered pylon has a recessed service ladder
+   // and safety-orange collars at cable connections.
+   if(tower){
+     const r=w*.17
+     rect(c,-r,l,r*2,d-l*2,1,'#294c69','#507695',1)
+     for(let y=l+4;y<d-l-2;y+=7)line(c,-r,y,r,y,'#b1e0ec',1.3)
+     for(const y of [0,d-l]){
+       rect(c,-shoulder,y,2*shoulder,l,1.6,grad(c,y,y+l,'#ffe9a4','#fba948','#b75322'),'#3a4152',1.25)
+       line(c,-shoulder+1,y+1,shoulder-1,y+1,'#fff8cd',1)
+     }
+     return
+   }
    const courses=Math.floor(d/22)
    for(let j=1;j<=courses;j++){
      const y=d*j/(courses+1),r=mix(a,b,y/d)
@@ -405,16 +455,21 @@ const BridgeArt=(()=>{
    }
  }
  // Each member follows its displaced endpoints during load and collapse.
- function pier(c,p,q,material,r,k){
+ function pier(c,p,q,material,r,k,tower=false){
    let [x,y]=p,[u,v]=q
    if(y>v){[x,y]=q;[u,v]=p}
-   const d=Math.hypot(u-x,v-y)
+   let d=Math.hypot(u-x,v-y)
    if(d<.02)return
-   const heavy=material==='pier',w=heavy?clamp(.39*k,12.8,19):clamp(.19*k,6.4,9)
    c.save();c.lineJoin=c.lineCap='round'
+   const reverse=x>216+k*.32
+   if(k<25){
+     const scale=k/25
+     c.scale(scale,scale);x/=scale;y/=scale;u/=scale;v/=scale;d/=scale;k=25
+   }
+   const heavy=material==='pier',w=heavy?clamp(.39*k,12.8,19):clamp(.19*k,6.4,9)
    line(c,x+1,y+2,u+1,v+2,'#122a4250',w+2.6)
    c.save();c.translate(x,y);c.rotate(Math.atan2(y-v,x-u)+Math.PI/2)
-   if(heavy)column(c,d,w)
+   if(heavy)column(c,d,w,tower)
    else post(c,d,w)
    c.restore()
    if(r>.03){
@@ -422,7 +477,7 @@ const BridgeArt=(()=>{
      line(c,x,y,u,v,'#20354591',lineWidth+1.3)
      line(c,x,y,u,v,hot(r),lineWidth)
      if(r>.73){
-       const a=Math.max(10+clamp((22-d)*.65,0,4),w*.5+5)*(!heavy&&x>216+k*.32?-1:1)
+       const a=Math.max(10+clamp((22-d)*.65,0,4),w*.5+5)*(!heavy&&reverse?-1:1)
        warning(c,(x+u)/2+(v-y)/d*a,(y+v)/2-(u-x)/d*a,r)
      }
    }
@@ -676,5 +731,5 @@ const BridgeArt=(()=>{
      c.restore()
    }
  }
- return {terrain,span,pier,truck}
+ return {terrain,panorama,span,pier,truck}
 })()

@@ -226,7 +226,7 @@ function spacingSuite(full){
     assert.ok(intact.packed.maxOnBridge>=2&&intact.apart.maxOnBridge===1)
     for(const mode of ['packed','apart']){
       assert.equal(intact[mode].reason,null,l.title+' 参考桥 '+mode)
-      assert.ok(['gap','unsupported','bending','buckling','tension','crush'].includes(broken[mode].reason),l.title+' 残桥 '+mode)
+      assert.ok(['gap','unsupported','bending','shear','buckling','tension','crush'].includes(broken[mode].reason),l.title+' 残桥 '+mode)
     }
   }
   const overload={...levels[0],flowScale:1.6}
@@ -305,7 +305,8 @@ function verifySolution(l,id,full=false){
       if(type==='rope')assert.ok(a.forces[j]>=0,ticket+' 钢索出现压力')
       close(a.stresses[j],a.forces[j]*9806.65/Dynamics.profiles[type].area,1e-10,'名义应力')
       const bending=a.momentLimits[j]?Math.abs(a.bending[j])/a.momentLimits[j]:0
-      close(Math.abs(a.forces[j])/a.limits[j]+bending,a.ratios[j],1e-11,'轴弯组合利用率')
+      const shear=a.shearLimits[j]?Math.abs(a.shears[j])/a.shearLimits[j]:0
+      close(Math.max(Math.abs(a.forces[j])/a.limits[j]+bending,shear),a.ratios[j],1e-11,'轴弯组合与剪力利用率')
     }
     const px=l.scale*.68
     let j=0
@@ -392,8 +393,8 @@ function verifySolution(l,id,full=false){
   close(p.forces[0],0,1e-9,'刚体平动不产生轴力')
   assert.equal(p.failure,null)
   const lost=d.step(0,.1)
-  assert.equal(lost.failure.type,'unsupported')
-  assert.equal(d.step(0,1),lost)
+  assert.equal(lost.failure,null,'没有车轮经过的孤板不应判负')
+  assert.ok(lost.rawSag>.032)
   assert.deepEqual(p.displacement([1,0]),before,'旧快照不随下一帧改变')
 }
 
@@ -438,9 +439,13 @@ function verifySolution(l,id,full=false){
   for(const [id,factor,cause] of [[1,2.5,'tension'],[4,1.3,'buckling'],[5,2,'crush'],[8,1.4,'tension']]){
     const base=levels[id-1],heavy={...base,vehicles:base.vehicles.map(w=>w*factor)}
     const p=drive(heavy,heavy.solution).state
-    assert.equal(p.failure?.type,cause,'超载测试 '+id)
-    assert.ok(Math.abs(p.forces[p.worst])>p.limits[p.worst])
-    assert.equal(p.forces[p.worst]>0,cause==='tension')
+    const [first]=p.breaks
+    assert.equal(first.type,cause,'超载时第一处构件破坏 '+id)
+    assert.ok(Math.abs(first.force)>first.limit)
+    assert.equal(first.force>0,cause==='tension')
+    assert.ok(!Truss.isDeck(heavy.solution[first.index][2])&&first.time<p.time,'支撑破坏后须继续加载')
+    assert.ok(p.failure&&Truss.isDeck(heavy.solution[p.failure.index][2]),'路板真正断开才中止')
+    assert.ok(p.vehicles.some(car=>car.axles.some(w=>Math.floor(w.x)===p.failure.segment)),'车轮须实际到达断面')
   }
 }
 
@@ -477,6 +482,54 @@ for(const grade of [-.375,.25]){
   assert.ok(d.stats.maxTurn<.00006&&d.stats.maxSag<.00003,'坡折应从初始夹角开始计量')
 }
 
+// A parked truck sags the middle of a simple span. Extending the girder past
+// a bearing produces hogging there. The same tendon offsets opposite demands.
+for(const span of [4,8]){
+  const site={span,anchors:span===4?[[0,0],[4,0]]:[[0,0],[4,0],[8,0]],vehicles:[12]}
+  const moments=[]
+  for(const kind of ['box','prestress']){
+    const bars=Truss.pave(site,0,span,kind)
+    const d=Dynamics.create(site,bars)
+    d.step(2,0)
+    d.step(2,10)
+    const p=d.step(2,1/Dynamics.stepHz)
+    assert.equal(p.failure,null)
+    assert.ok(p.shears[0]<0&&p.shears[2]>0,'支点间剪力应在车下换向')
+    const i=span===4?1:3
+    close(p.bending[i],p.bending[i+1],1e-8,'连续梁相邻截面弯矩应一致')
+    moments.push(p.bending[i])
+    close(d.reactions().reduce((s,a)=>s+a[1],d.weight+12),0,1e-6,'预应力不应额外加载支座')
+    assert.ok(d.reactionMoments().every(m=>m===0),'中间支座允许转动')
+  }
+  assert.ok(span===4?moments[0]>moments[1]&&moments[1]>0:moments[1]<moments[0]&&moments[0]<0,
+    '跨中正弯矩因预压减轻，内支点负弯矩反而加重')
+  close(moments[0]-moments[1],Dynamics.profiles.prestress.counter,.15,'偏心预压力矩抵消量')
+}
+{
+  // The four equal spans use the same supports, traffic and total length.
+  // All-box sags beyond the old limit and passes, all-prestressed fails in shear.
+  const site={span:24,scale:12.5,anchors:[0,6,12,18,24].map(x=>[x,0]),vehicles:[10,7.5,8.8],gap:1.72,budget:Infinity}
+  const box=Truss.pave(site,0,24,'box'),pre=Truss.pave(site,0,24,'prestress')
+  const sagging=drive(site,box)
+  assert.ok(sagging.stats.maxSag>.032&&sagging.state.passed===3)
+  assert.equal(sagging.state.failure,null,'下挠但仍能通行的路面应通过')
+  const p=drive(site,pre).state
+  assert.equal(p.failure?.type,'shear')
+  assert.equal(p.failure.shear,p.shears[p.worst])
+  assert.equal(p.failure.shearLimit,p.shearLimits[p.worst])
+  assert.ok(Math.abs(p.shears[p.worst])>p.shearLimits[p.worst])
+  assert.ok(Math.abs(p.forces[p.worst])/p.limits[p.worst]+Math.abs(p.bending[p.worst])/p.momentLimits[p.worst]<1)
+  const mixed=box.map((b,i)=>i%6===0||i%6===5?b:pre[i])
+  const good=Dynamics.benchmark(site,mixed)
+  assert.ok(good.pass&&good.peak<.9,'支点附近换用抗剪箱梁后应能通过')
+  const convoy=Dynamics.convoy({...site,flowScale:1},mixed)
+  assert.ok(convoy.pass&&convoy.passed===16&&convoy.maxOnBridge>=10,'24 格混合梁应承受密集车流')
+  const reversed=mixed.map(([a,b,m])=>[b,a,m]).reverse()
+  close(drive(site,reversed,{sparse:true}).stats.peak,good.peak,2e-8,'反向铺设与稀疏求解不得改变预压方向')
+  assert.equal(Dynamics.benchmark(site,mixed.slice(1)).reason,'gap')
+  console.log('连续梁、支座负弯矩、剪切破坏与 24 格混合梁通过')
+}
+
 // A single cantilever panel imposes an end moment W on its supporting pier.
 // Compare the small-load lateral drift and deflection with the closed form,
 // then check that a taller, equally loaded column has less buckling reserve.
@@ -501,8 +554,8 @@ for(const h of [1,5]){
   const state=d.step(1,1)
   if(h===1)assert.equal(state.failure,null,'短墩承载')
   else{
-    assert.equal(state.failure?.type,'buckling','长墩应先受压失稳')
-    assert.equal(state.worst,2)
+    assert.equal(state.breaks[0]?.type,'buckling','长墩应先受压失稳')
+    assert.equal(state.breaks[0].index,2)
     assert.ok(state.forces[2]<0&&state.limits[2]<Truss.materials.pier.limit)
   }
 }
@@ -516,8 +569,8 @@ for(const h of [1,5]){
     return d.step(1,1)
   }
   const splice=check([]),loose=check([[mid,[0,2],'iron']]),brace=check([[mid,[0,0],'iron']])
-  assert.equal(splice.failure?.type,'buckling','仅分段绘制不能提高长柱承载能力')
-  assert.equal(loose.failure?.type,'buckling','悬空斜杆不能替代横向支承')
+  assert.equal(splice.breaks[0]?.type,'buckling','仅分段绘制不能提高长柱承载能力')
+  assert.equal(loose.breaks[0]?.type,'buckling','悬空斜杆不能替代横向支承')
   close(loose.limits[2],splice.limits[2],1e-10,'未接岩基的斜杆不改变计算长度')
   assert.equal(brace.failure,null,'接到固定点的斜杆可支撑长柱')
   assert.ok(brace.limits[2]>splice.limits[2]*1.8,'加独立侧撑后长柱折减应减小')
@@ -541,11 +594,104 @@ for(const foot of [0,2]){
   close(r.reduce((s,a)=>s+a[1],d.weight+7),0,1e-6,'拱桥竖向平衡')
   close(r.reduce((s,a)=>s+a[0],0),0,1e-6,'拱桥水平平衡')
   const pinJointed=bars.map(([a,b,m])=>[a,b,m==='arch'?'iron':m])
-  assert.equal(Dynamics.benchmark(site,pinJointed).reason,'unsupported','把连续拱改为铰接链后不应继续通车')
+  assert.equal(Dynamics.benchmark(site,pinJointed).reason,'tension','把连续拱改为铰接链后不应继续通车')
   const overloaded={...site,vehicles:[24]}
   const failed=drive(overloaded,bars).state
-  assert.equal(failed.failure?.type,'bending','偏载下应能识别轴弯组合破坏')
-  assert.ok(failed.ratios[failed.worst]>1&&Math.abs(failed.forces[failed.worst])<failed.limits[failed.worst])
+  assert.equal(failed.breaks[0]?.type,'bending','偏载下应能识别轴弯组合破坏')
+  const first=failed.breaks[0]
+  assert.ok(first.ratio>1&&Math.abs(first.force)<first.limit)
+}
+
+// A short wood strut and overhead cable initially share a parked load.
+// Once the strut crushes the cable picks it up without resetting the truck.
+{
+  const site={span:2,anchors:[[0,0],[2,0],[1,1],[1,-3]],vehicles:[21]}
+  const bars=[...Truss.pave(site),[[1,1],[1,0],'wood'],[[1,-3],[1,0],'rope']]
+  const d=Dynamics.create(site,bars),dt=1/Dynamics.stepHz
+  d.step(1,0)
+  const before=d.step(1,dt),fracture=d.step(1,dt)
+  assert.ok(before.forces[2]<0&&before.forces[3]>0)
+  assert.equal(fracture.breaks[0].type,'crush')
+  assert.equal(fracture.failure,null)
+  d.step(1,10)
+  const after=d.step(1,dt)
+  assert.equal(after.failure,null)
+  assert.equal(after.forces[2],0)
+  assert.equal(d.reactions()[2][1],0,'断撑及自重不再作用于岩基')
+  assert.ok(after.forces[3]>12&&after.forces[3]>fracture.forces[3]*3,'索应接替失效木撑')
+  close(d.reactions().reduce((sum,r)=>sum+r[1],21+d.weight),0,1e-6,'局部破坏后余桥竖向平衡')
+}
+
+// A missing panel several stations ahead must not stop a moving truck
+// early. Check both outcomes: it reaches the hole, or its own track folds.
+for(const i of [0,1]){
+  const site=levels[i],{start,speed}=pathOfLevel(site)
+  const driver=Dynamics.create(site,site.start)
+  const midway=driver.step(start+1.4*speed,1.4)
+  assert.equal(midway.failure,null)
+  assert.equal(midway.breaks[0].segment,3)
+  assert.ok(midway.vehicles[0].axles.every(a=>a.x<3))
+  const end=driver.step(start+3*speed,1.6)
+  assert.equal(end.failure.type,i?'unsupported':'tension')
+  assert.ok(end.vehicles[0].axles.some(a=>Math.floor(a.x)===end.failure.segment))
+  if(i){
+    const x=end.failure.segment
+    const [ax,ay]=end.displacement([x,0]),[bx,by]=end.displacement([x+1,0])
+    assert.ok(Math.abs(by-ay)>=1+bx-ax,'判负时轮下已形成塌陷陡坡')
+  }else{
+    assert.equal(end.failure,midway.breaks[0])
+    assert.ok(end.time-end.failure.time>1,'车到达前不能提前中断')
+  }
+  assert.equal(driver.step(6,1),end)
+}
+
+// An actual campaign design with redundant paths. Each temporary brace
+// fails separately, including two in quick succession under the convoy.
+{
+  const site=levels[46]
+  const bars=site.solution.slice()
+  for(const [x,y] of [[0,1],[5,4],[5,6],[13,12]]){
+    const cmd=[Truss.floor(site,x),Truss.deck(site,y),'wood']
+    const draft=Truss.propose(site,bars,cmd)
+    assert.ok(!draft.err&&Truss.total(draft.next)<=site.budget,'斜撑方案必须可施工')
+    bars.push(cmd)
+  }
+  const first=site.solution.length
+  for(const count of [1,2,4]){
+    const bridge=bars.slice(0,first+count),driver=Dynamics.create(site,bridge)
+    const {start,speed,frames}=pathOfLevel(site)
+    let previous=driver.step(start,0),weight=driver.weight
+    const pristine=previous
+    for(let f=1;f<=frames;f++){
+      const s=driver.step(start+speed*f/60)
+      assert.equal(s.failure,null,'冗余斜撑断裂后仍应继续通行')
+      assert.equal(s.vehicles.length,site.vehicles.length)
+      close(s.time,f/60,1e-10,'断件不能重置结构时钟')
+      if(s.breaks.length>previous.breaks.length){
+        const event=s.breaks.at(-1)
+        assert.equal(event.type,'buckling')
+        assert.ok(previous.time<event.time&&event.time<=s.time)
+        assert.ok(s.removed.has(event.index)&&!previous.removed.has(event.index))
+        weight-=Truss.len(bridge[event.index])*Dynamics.profiles.wood.weight
+        close(driver.weight,weight,1e-9,'移除失效杆件自重')
+      }
+      for(const j of previous.removed)assert.equal(s.forces[j],0,'断杆不得再次承载')
+      previous=s
+    }
+    assert.equal(pristine.breaks.length,0,'历史帧保持独立')
+    assert.equal(previous.breaks.length,count)
+    assert.equal(previous.passed,site.vehicles.length)
+    assert.ok(driver.stats.peak>1,'保留破坏峰值供安全星判定')
+    const sparse=drive(site,bridge,{sparse:true})
+    assert.equal(sparse.state.failure,null)
+    assert.deepEqual(sparse.state.breaks.map(b=>[b.index,b.time]),previous.breaks.map(b=>[b.index,b.time]))
+    close(sparse.stats.peak,driver.stats.peak,1e-8,'断裂重分配后两种求解路径一致')
+  }
+  const q=Dynamics.convoy(site,bars)
+  assert.ok(q.pass&&q.passed===q.quota&&q.breaks.length===4&&q.peak>1)
+  const pair=checkSpacing(site,bars,false)
+  assert.ok(!pair.packed.reason&&pair.packed.breaks.length===4&&pair.packed.passed===q.quota)
+  console.log('局部破坏后通行通过，单轮断 1、2、4 根，连续断 4 根后通过',q.passed,'辆')
 }
 
 for(const [index,l] of levels.entries())verifySolution(l,'普通 '+(index+1),true)
@@ -560,8 +706,8 @@ for(const [index,l] of levels.entries())verifySolution(l,'普通 '+(index+1),tru
     bars=proposal.next
   }
   assert.ok(bars.length>100)
-  for(const heavy of [false,true]){
-    const setup={...site,vehicles:heavy?[16,18,15]:[8,7,6]}
+  for(const factor of [.5,1,1.4]){
+    const setup={...site,vehicles:[16,18,15].map(v=>v*factor)}
     const compact=Dynamics.create(setup,bars),reference=Dynamics.create(setup,bars,{sparse:false})
     compact.step(6,0);reference.step(6,0)
     let failed=false
@@ -571,6 +717,7 @@ for(const [index,l] of levels.entries())verifySolution(l,'普通 '+(index+1),tru
       assert.equal(actual.failure?.type,expected.failure?.type)
       assert.notEqual(actual.failure?.type,'solver')
       assert.equal(actual.worst,expected.worst)
+      assert.deepEqual([...actual.removed],[...expected.removed])
       for(const k of ['ratios','forces','bending','moments']){
         for(let j=0;j<actual[k].length;j++)close(actual[k][j],expected[k][j],2e-8,'大跨工作台 '+k)
       }
@@ -579,7 +726,8 @@ for(const [index,l] of levels.entries())verifySolution(l,'普通 '+(index+1),tru
       }
       if(actual.failure){failed=true;break}
     }
-    assert.equal(failed,heavy,'大跨工作台轻重车对比')
+    assert.equal(failed,factor>1,'仅车轮到达缺口时判负')
+    assert.equal(compact.stats.peak>1,factor>=1,'大跨工作台局部破坏')
   }
 }
 assert.ok(tires.max>1.04&&tires.min<.96&&tires.bounce>1,'轮胎与悬架未参与车桥相互作用')
@@ -645,20 +793,20 @@ if(variants){
       }else if(m==='arch'){
         const points=random()<.5?feet:road
         place([pick(points),pick(points),m,pick(Truss.heights)])
-      }else place([m==='deck'?pick(road):pick(feet),pick(road),m])
+      }else place([Truss.isDeck(m)?pick(road):pick(feet),pick(road),m])
     }
     gestures++
     return bars
   }
   for(let i=0;i<variants;i++){
-    const l=levels[i%levels.length],tools=l.tools.filter(t=>t!=='deck')
+    const l=levels[i%levels.length],tools=l.tools.filter(t=>!Truss.isDeck(t))
     const real=l.steps&&i%2
     const points=[]
     for(let x=0;x<=l.span;x++)for(let y=l.rows[0];y<=l.rows[1];y++)points.push([x,y])
-    const bars=real?tryGestures(l):l.solution.filter(b=>b[2]==='deck'?!l.tools.includes('deck')||random()<.985:random()<.84)
+    const bars=real?tryGestures(l):l.solution.filter(b=>Truss.isDeck(b[2])?!l.tools.some(Truss.isDeck)||random()<.985:random()<.84)
     const used=new Set(bars.map(Truss.key))
     let cost=Truss.total(bars)
-    for(let j=0;!real&&j<80;j++){
+    for(let j=0;!real&&tools.length&&j<80;j++){
       const a=pick(points),b=pick(points),m=pick(tools)
       if(a===b||(!a[1]&&!b[1]))continue
       const bar=[a,b,m],key=Truss.key(bar)
@@ -696,8 +844,8 @@ if(options.collapse){
       if(p.failure)break
     }
     assert.ok(p.failure)
-    const type=p.missing>=0?'gap':p.unstable?'weak':'broken'
-    const b=type==='broken'?bars[p.worst]:undefined
+    const type=p.failure.type==='gap'?'gap':p.unstable?'weak':'broken'
+    const b=type==='broken'?bars[p.failure.index]:undefined
     const point=b?[(b[0][0]+b[1][0])/2,(b[0][1]+b[1][1])/2]:Truss.deck(l,type==='gap'?p.missing+.5:p.at)
     const physics=collapse.create(l,bars,p,{type,b,point},x,l.scale)
     for(const [i,pose] of p.vehicles.entries()){

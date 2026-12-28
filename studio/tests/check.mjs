@@ -144,7 +144,7 @@ const openingMoves = {
   '02': t => [122 + 202 * t, 406],                      // draw a flat road
   '03': t => [190 - 110 * Math.cos(Math.PI * t), 566 - 162 * Math.sin(Math.PI * t)],
   '11': t => [78 + 102 * t, 372 - 150 * t],             // move a screw to the left tray
-  '15': t => [208 - 128 * t, 537 - 10 * t]              // walk to a tree
+  '15': t => [208 - 128 * t, 412 - 10 * t]              // pan the tactical view
 }
 async function dragBoard(page, touch, opening) {
   const board = page.locator('#board')
@@ -251,11 +251,16 @@ async function testGame(browser, game) {
       document.addEventListener('webglcontextlost', () => console.error('WebGL 上下文丢失'), true)
     })
     try {
-      const url = pathToFileURL(index).href + (['stress','endless'].includes(label) ? '?check' : '')
+      const url = pathToFileURL(index).href + (game.session||['stress','endless'].includes(label) ? '?check' : '')
       await page.goto(url, { waitUntil: 'load', timeout: 15000 })
       if ([...errors].some(e => e.startsWith(label + ' '))) throw Error('初始化失败')
-      await page.locator('#round').filter({ hasText: /第\s*1\s*关/ }).waitFor()
-      await checkRound(page, 0)
+      if(game.session){
+        assert.equal(await page.locator('#round').innerText(),game.title)
+        assert.equal(await page.locator('#levels,#restart,[data-mode]').count(),0)
+      }else{
+        await page.locator('#round').filter({ hasText: /第\s*1\s*关/ }).waitFor()
+        await checkRound(page, 0)
+      }
       await checkTextures(page)
       await task(page)
       assert.equal(page.url(), url, '页面发生意外跳转')
@@ -273,6 +278,62 @@ async function testGame(browser, game) {
       .map(match => match[1].split(/[?#]/,1)[0]).filter(file => !existsSync(join(directory, file)))
     assert(!missing.length, '未完成，缺少 ' + missing.join('、'))
 
+    if(game.session){
+      for(const [name,viewport] of Object.entries({desktop,phone,small,landscape})){
+        const mobile=name!=='desktop'
+        await run(name,{viewport,hasTouch:mobile,isMobile:mobile},async page=>{
+          const press=sel=>mobile?page.locator(sel).tap():page.locator(sel).click()
+          const act=id=>press('[data-action="'+id+'"]')
+          const ui=id=>press('[data-act="'+id+'"]')
+          const state=()=>page.evaluate(()=>{const {s}=lab.run.inspect();return [s.started,s.time,s.realm]})
+          const paint=()=>page.evaluate(()=>lab.draw())
+          assert.equal(await page.locator('h1').textContent(),game.title)
+          assert(await page.locator('#board').getAttribute('aria-label'))
+          assert.deepEqual(await state(),[false,0,false])
+          await controls(page);await checkAccessibility(page)
+          await capture(page,name,true)
+          if(mobile)await dragBoard(page,true,game.id)
+          else await page.keyboard.press('ArrowRight')
+          await page.evaluate(()=>lab.advance(60))
+          assert.deepEqual(await state(),[false,0,false])
+          await press('#controls')
+          await controls(page);await checkAccessibility(page)
+          await ui('tab-生产');await controls(page)
+          await ui('done')
+          await act('start')
+          await page.evaluate(n=>lab.advance(60*n),mobile?3:seconds)
+          const [started,t]=await state()
+          assert(started&&t>=2.9)
+          for(let j=0;j<cycles;j++){
+            await press('#pause');await controls(page)
+            assert(!/关卡|第 *[0-9]+ *关|无尽|闯关|重来/.test(await page.locator(sheet).innerText()))
+            await page.evaluate(()=>lab.advance(120))
+            assert.deepEqual(await state(),[true,t,false])
+            await press(cmd('close'))
+          }
+          await act('map');await paint();await controls(page)
+          await act('city');await controls(page)
+          await press(cmd('close'))
+          await page.reload()
+          assert.deepEqual(await state(),[true,t,true])
+          await act('map');await act('build');await controls(page)
+          await ui('tab-城防');await ui('wall')
+          await paint();await controls(page);await act('place')
+          assert(await page.evaluate(()=>lab.run.inspect().s.buildings.some(b=>!b.side&&b.type==='wall')))
+          await page.evaluate(()=>lab.advance(600))
+          await controls(page)
+          assert.equal(await page.evaluate(()=>lab.end),null)
+          if(!mobile){
+            await page.keyboard.press('F1')
+            await page.keyboard.press('q')
+            assert.equal(await page.evaluate(()=>lab.run.inspect().findHome(0).queue[0].key),'villager')
+            if(soak)await page.evaluate(n=>lab.advance(60*n),soak)
+          }
+        })
+      }
+      report.session=true
+      return {...report,errors:[...errors],warnings:[...warnings],ms:Date.now()-start}
+    }
     await run('desktop', { viewport: desktop }, async page => {
       const click = selector => page.locator(selector).click()
       assert.equal(await page.locator('h1').textContent(), game.title)

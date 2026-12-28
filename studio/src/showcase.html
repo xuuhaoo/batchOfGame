@@ -90,7 +90,7 @@
 <body>
 <main>
  <header class="topbar">
-  <div class="brand"><!--LOGO--><div><h1>六号游戏厅</h1><p>6 款游戏　144 个手工关　无尽挑战</p></div></div>
+  <div class="brand"><!--LOGO--><div><h1>六号游戏厅</h1><p>6 款游戏　148 关与一座冬河王城</p></div></div>
   <nav aria-label="资料和游戏"><a href="./抖音小游戏广告图鉴.html">广告玩法图鉴</a><a href="./六款小游戏-离线合集.zip" download>下载离线合集 ↓</a></nav>
   <span class="tagline">游戏实机画面</span>
  </header>
@@ -117,7 +117,7 @@ const find=s=>document.querySelector(s)
 const player=find('video'),modal=find('dialog'),list=find('.chapters'),launch=find('.play'),notice=find('.feedback')
 let game,active=-1,version=0
 const clock=t=>String(Math.floor(t/60)).padStart(2,'0')+':'+String(Math.floor(t)%60).padStart(2,'0')
-const tab=(article,scene)=>article.entry+'?'+(typeof scene==='number'?'level='+scene:scene)
+const tab=(article,scene)=>article.count?article.entry+'?'+(typeof scene==='number'?'level='+scene:scene):article.entry
 // Keep the downloadable player usable next to the standalone files.
 // On Pages send all play links to the progressive game entry points.
 if(/^https?:$/.test(location.protocol))for(const [i,item] of games.entries()){
@@ -141,7 +141,7 @@ function locate(time){
  }
  const level=game.chapters[index][3]
  launch.href=tab(game,level)
- launch.textContent=typeof level==='number'?'试玩第 '+level+(game.id==='15'?' 夜':' 关')+' ↗':level==='mode=campaign'?'回到营地 ↗':'试玩无尽第 '+level.split('=')[1]+' 局 ↗'
+ launch.textContent=game.count?'试玩第 '+level+' 关 ↗':'进入冬河王城 ↗'
 }
 function play(){
  const session=version
@@ -157,9 +157,11 @@ function openFilm(card){
  notice.textContent=''
  find('#name').textContent=game.title
  find('#about').textContent=game.tag
+ find('#home').hidden=!game.count
  find('#home').href=tab(game,'mode=campaign')
  find('#free').hidden=game.id!=='01'
  if(game.id==='01')find('#free').href=tab(game,'build=1')
+ else find('#free').removeAttribute('href')
  find('#movie').href=game.film
  player.setAttribute('aria-label',game.title+'实机录像')
  player.poster=card.querySelector('img').src

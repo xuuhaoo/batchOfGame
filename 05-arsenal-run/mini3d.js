@@ -595,7 +595,18 @@ const Causeway = (() => {
         rack=Weapons.create(scene,{close:true})
         stream=Weapons.stream(scene)
         api.draw()
-        Humans.ready.then(api.draw)
+        Humans.ready.then(()=>{
+          api.draw()
+          // The range can share all of the live weapon resources. Use the
+          // opening lull for its small UI script after the combat textures.
+          const prepare=()=>{
+            if(document.hidden){
+              document.addEventListener('visibilitychange',prepare,{once:true})
+            }else if(!softwareStage&&typeof Armory==='undefined')api.loadScripts('armory')
+          }
+          if(window.requestIdleCallback)window.requestIdleCallback(prepare,{timeout:900})
+          else setTimeout(prepare,120)
+        })
         return true
       })()
       return loading

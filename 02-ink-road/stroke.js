@@ -150,18 +150,18 @@ const Ink=(()=>{
    }
    txt(c,Math.floor(r*100+.00001)+'%',x+211,y+19,15.5,warn?'#ffaf8c':'#fff',null,'center',52)
  }
- function pen({api,origin,limit,valid=()=>'',adjust=p=>p,launch,changed}){
-   let pts=[],undo=[],drag=null,error='',cursor=null,highlight=null,mode='idle',used=0
-   const apply=(nodes,next)=>{
+ function pen({api,origin,limit,valid,adjust,profile,launch,changed}){
+   let pts=[],road=[],undo=[],drag=null,error='',cursor=null,highlight=null,mode='idle',used=0
+   const apply=({nodes,road:line},next)=>{
      const diff=mode!==next
-     mode=next;pts=nodes;used=length(pts)
+     mode=next;pts=nodes;road=line;used=length(road)
      if(diff)changed()
    }
    function pushHistory(snapshot){undo.push(snapshot.slice());if(undo.length>48)undo.shift()}
    const bound=(x,y)=>[clamp(x,4,428),clamp(y,121,704)]
    const point=(x,y)=>adjust(bound(x,y))
    const check=p=>{
-     if(length(p)>limit+.25)return '墨水不够了，试试把弯道画短一点'
+     if(length(p)>limit+1e-6)return '墨水不够了，试试把弯道画短一点'
      for(let i=0;i<p.length;i++){
        const warn=valid(p[i],p[i?i-1:0])
        if(warn)return warn
@@ -172,11 +172,11 @@ const Ink=(()=>{
      if(error!==why){api.toast(why,1.35,170);api.sfx('tap',.7)}
      error=why;highlight=where
    }
-   function add(next,kind='edit'){
-     const reason=check(next)
+   function add(next,kind='edit',fit=profile(next)){
+     const reason=check(fit.road)
      if(reason){reject(reason,next[next.length-1]);return false}
      if(error)api.toast('')
-     error='';highlight=null;apply(next,kind);return true
+     error='';highlight=null;apply(fit,kind);return true
    }
    function down(x,y){
      if(mode==='done'||drag||y<114||y>710)return
@@ -185,16 +185,17 @@ const Ink=(()=>{
      let idx=-1,insert=-1,dist=11
      for(let j=0;j<pts.length;j++){
        if(gap(pts[j],p)<16&&(idx<0||gap(pts[j],p)<gap(pts[idx],p)))idx=j
-       if(j>0){
-         const d=seg(p,pts[j-1],pts[j])
-         if(d<dist){dist=d;insert=j}
-       }
+     }
+     for(let j=1,k=1;j<road.length;j++){
+       const d=seg(p,road[j-1],road[j])
+       if(d<dist){dist=d;insert=k}
+       if(road[j]===pts[k])k++
      }
      if(mode==='idle'){
        if(!add([p],'free'))return
        api.sfx('draw')
      }
-     drag={p,idx,insert,prior:mode==='free'?[]:pts.slice(),moved:false}
+     drag={p,idx,insert,prior:mode==='free'?[]:pts.slice(),raw:[p],moved:false}
    }
    function move(x,y){
      if(!drag||mode==='done')return
@@ -202,19 +203,25 @@ const Ink=(()=>{
      if(!drag.moved&&gap(p,drag.p)<3)return
      drag.moved=true
      if(mode==='free'){
-       const d=gap(p,pts[pts.length-1])
+       const last=drag.raw.at(-1),d=gap(p,last)
        if(d<2.6)return
-       if(used+d>=limit){
-         const last=pts[pts.length-1],t=(limit-used)/d
-         if(t>0&&limit-used>1)add([...pts,[mix(last[0],p[0],t),mix(last[1],p[1],t)]],'free')
+       // Refit from the pointer samples. Feeding the last fitted curve back
+       // into the next fit would accumulate rounding at both ends.
+       const next=simplify([...drag.raw,p]),fit=profile(next)
+       if(length(fit.road)>limit){
+         let lo=0,hi=1,tail
+         for(let i=0;i<12;i++){
+           const t=(lo+hi)/2,q=[mix(last[0],p[0],t),mix(last[1],p[1],t)]
+           if(length(profile(simplify([...drag.raw,q])).road)<=limit){lo=t;tail=q}
+           else hi=t
+         }
+         if(tail&&lo*d>1&&add(simplify([...drag.raw,tail]),'free'))drag.raw.push(tail)
          reject('墨水用完了，可以调整线条或直接试试',p)
          return
        }
-       const why=valid(p,pts[pts.length-1])
-       if(why){reject(why,p);return}
-       if(error)api.toast('')
-       error='';highlight=null;pts.push(p);used+=d
-       if(pts.length%8===0)api.sfx('draw',1,.42)
+       if(!add(next,'free',fit))return
+       drag.raw.push(p)
+       if(drag.raw.length%8===0)api.sfx('draw',1,.42)
      }else{
        const a=drag.prior.slice()
        if(drag.idx>=0){
@@ -229,12 +236,10 @@ const Ink=(()=>{
    function go(){
      if(mode==='done')return
      if(pts.length<2||used<16){api.toast('再画长一点，或者多点几个位置');return}
-     let q=simplify(pts,1.45)
-     if(check(q))q=pts
-     if(length(q)<13){api.toast('试试把线拉长一些');return}
-     if(check(q)){api.toast(check(q),1.4,160);return}
+     const why=check(road)
+     if(why){api.toast(why,1.4,160);return}
      error='';highlight=null;cursor=null;drag=null;api.toast('')
-     apply(q,'done');launch(pts.slice(),used)
+     mode='done';launch(road,used)
    }
    function up(x,y){
      if(!drag)return
@@ -242,33 +247,30 @@ const Ink=(()=>{
      const d=drag;drag=null
      if(mode==='free'){
        if(used>=16&&!error){go();return}
-       let q=simplify(pts,2)
-       if(check(q))q=pts
-       pushHistory([]);apply(q,'edit')
+       pushHistory([]);mode='edit';changed()
        if(!error)api.toast('点选下一个位置，或拖动圆点改线',1.8)
      }else if(!d.moved){
-       if(d.idx>=0){
+       if(d.idx>=0&&gap(d.p,pts[d.idx])<8){
          if(d.idx===pts.length-1&&pts.length>1)go()
          else api.toast('按住圆点拖动，就能调整这一笔',1.3)
        }else if(add([...pts,d.p])){pushHistory(d.prior);api.sfx('tap')}
-     }else if(pts.some((p,i)=>p!==d.prior[i]))pushHistory(d.prior)
+     }else if(pts.length!==d.prior.length||pts.some((p,i)=>gap(p,d.prior[i])>.001))pushHistory(d.prior)
      error='';highlight=null
    }
    function cancel(){
      if(!drag)return
-     if(mode==='free')apply([],'idle')
-     else if(mode==='edit')apply(drag.prior,'edit')
+     if(mode==='free')apply(profile([]),'idle')
+     else if(mode==='edit')apply(profile(drag.prior),'edit')
      drag=null;error='';highlight=null
    }
    function reset(q=[]){
      drag=null;cursor=null;undo=[];error='';highlight=null;api.toast('')
-     const p=simplify(q,1.45)
-     apply(check(p)?q:p,q.length?'edit':'idle')
+     apply(profile(q),q.length?'edit':'idle')
    }
    function back(){
      if(mode==='done')return
      const q=undo.length?undo.pop():pts.slice(0,-1)
-     apply(q,q.length?'edit':'idle')
+     apply(profile(q),q.length?'edit':'idle')
    }
    function key(code){
      if(mode==='done'||drag)return
@@ -285,9 +287,10 @@ const Ink=(()=>{
      else if(code==='Backspace'||code==='KeyZ')back()
      else if(code==='Delete')reset()
    }
-   function draw(c,r,road){
+   function draw(c,r,asRoad,overlay){
      if(mode==='done')return
-     paint(c,pts,r,road,false)
+     paint(c,road,r,asRoad,false)
+     overlay(c,road)
      if(mode==='edit')for(const [x,y] of pts){
        dot(c,x,y,7.6,'#fff','#172d44',2.5);dot(c,x,y,3.7,'#ff9628')
      }
@@ -305,7 +308,7 @@ const Ink=(()=>{
        {label:'清空',run:()=>reset(),icon:'bin',id:'clear'},
        {label:caption,run:go,icon:'play',cls:'primary',id:'test'}]
    }
-   return {get mode(){return mode},get pts(){return pts},get cursor(){return cursor},get used(){return used},down,move,up,cancel,key,draw,reset,back,go,editActions}
+   return {get mode(){return mode},get pts(){return pts},get road(){return road},get cursor(){return cursor},get used(){return used},down,move,up,cancel,key,draw,reset,back,go,editActions}
  }
  return {V,pos,ppm,seg,at,gap,length,simplify,body,deck,curve,paint,guide,meter,pen}
 })()

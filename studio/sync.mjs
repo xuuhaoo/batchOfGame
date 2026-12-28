@@ -14,7 +14,7 @@ for (const pkg of ['three','planck']){
    absWorkingDir:process.cwd(),bundle:true,format:'iife',globalName:pkg==='three'?'THREE':'planck',minify:true,legalComments:'inline',outfile:file
  })
 }
-for(const {dir,id,title,tag,ink,color,extra,atlases,skin,intro,saveVersion,art=[],onDemand={}} of catalog){
+for(const {dir,id,title,tag,ink,color,extra,atlases,skin,intro,saveVersion,session,art=[],onDemand={}} of catalog){
  if(process.argv.some(arg=>/^\d\d$/.test(arg))&&!process.argv.includes(id))continue
  const dest='../'+dir+'/'
  // The Pages cache can retain old scripts across a deploy. Only the URL of
@@ -109,9 +109,9 @@ ${scripts}
 <canvas id="scene" aria-hidden="true"></canvas>
 <canvas id="board" aria-label="${tag}操作区" tabindex="0" aria-describedby="instructions">请使用支持 Canvas 的浏览器。</canvas>
 <p id="instructions" class="sr"></p>
-<header><button id="levels" class="round" aria-label="选择关卡"></button>
+<header>${session?'':'<button id="levels" class="round" aria-label="选择关卡"></button>'}
 <div id="status"><span id="round"></span><strong id="name"></strong></div>
-<button id="restart" class="round" aria-label="重玩本关"></button><button id="pause" class="round" aria-label="暂停与玩法说明"></button></header>
+${session?'':'<button id="restart" class="round" aria-label="重玩本关"></button>'}<button id="pause"  class="round" aria-label="暂停与玩法说明"></button></header>
 <div id="toolbar"></div><p id="toast" role="status"></p>
 <noscript>请先启用 JavaScript，再开始游戏。</noscript>
 </main>
