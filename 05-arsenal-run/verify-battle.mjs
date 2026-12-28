@@ -180,7 +180,7 @@ const baseline={
 function game(){
   const arcade=source('arcade.js')
   const body=arcade.substring(0,arcade.indexOf('const Game='))
-  const src=[body,source('campaign.js'),source('levels.js'),source('game.js')].join('\n;\n')
+  const src=[body,source('gunfx.js'),source('campaign.js'),source('levels.js'),source('game.js')].join('\n;\n')
   const Game={start(cfg){this.cfg=cfg}}
   const arsenal=Function('Game','Causeway',src+'\nreturn Arsenal')(Game,{create:()=>({})})
   return {...Game.cfg,arsenal}

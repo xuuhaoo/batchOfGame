@@ -367,6 +367,8 @@ async function smokePage(browser, {path, game, single}, software) {
     })
     await page.goto(url + (game ? '?check&level=2' : ''))
     assert(!errors.length, errors.join('\n'))
+    if (game?.atlases && !software) await page.waitForFunction(()=>lab.run.stats().weapons)
+    if (game?.onDemand?.scene && !software) await page.waitForFunction(()=>lab.run.inspect().visual==='WebGL')
     await page.evaluate(async ({id,webgl,software,art}) => {
       const images = [...new Set([...document.images, ...window.__packImages])].filter(i=>i.src)
       await Promise.all(images.map(i=>i.decode()))
@@ -374,8 +376,8 @@ async function smokePage(browser, {path, game, single}, software) {
       if (document.body.dataset.id!==id || lab.api.level!==1 || !lab.spec.title) throw Error('第二关未正常加载')
       if (webgl && !!lab.api.scene.getContext('webgl2')===software) throw Error('渲染模式与测试不一致')
       if (art && software) {
-        await Humans.ready
-        if (Object.keys(HERO_ART).length) throw Error('兼容模式不应下载 WebGL 贴图')
+        if (typeof Humans!=='undefined'||typeof Weapons!=='undefined'||typeof Sculpt!=='undefined')
+          throw Error('兼容模式不应加载 WebGL 模型和贴图')
       } else if (art) {
         if (typeof Humans==='undefined' || !Humans.ready) throw Error('人物贴图初始化接口缺失')
         let timeout

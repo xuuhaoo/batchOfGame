@@ -539,7 +539,8 @@ const Causeway = (() => {
     [0xf3f0ff,0xffdfef,0x8dceff,0x75acfa,0x4496df],
     [0xfffaee,0xffe5ba,0x8bdcff,0xffddad,0x74d6ff]
   ]
-  function create(canvas){
+  function create(api){
+    const canvas=api.scene
     let renderer=null,context
     try{
       context=canvas.getContext('webgl2',{alpha:false,antialias:true,powerPreference:'high-performance'})
@@ -583,9 +584,23 @@ const Causeway = (() => {
         recovery?.remove();recovery=null;softwareStage=null
       })
     }
-    const body=renderer&&typeof Humans!=='undefined'?Humans.create(scene,{crowd:false}):null
-    const rack=renderer&&typeof Weapons!=='undefined'?Weapons.create(scene,{close:true}):null
-    const stream=rack&&Weapons.stream?Weapons.stream(scene):null
+    // The same low-poly parts used by the software renderer can cover
+    // the first frame on WebGL. Upgrade the live scene, never the run.
+    let body,rack,stream,loading
+    function loadModels(){
+      if(!loading)loading=(async()=>{
+        await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)))
+        if(!await api.loadScripts('models')){loading=null;return false}
+        body=Humans.create(scene,{crowd:false})
+        rack=Weapons.create(scene,{close:true})
+        stream=Weapons.stream(scene)
+        api.draw()
+        Humans.ready.then(api.draw)
+        return true
+      })()
+      return loading
+    }
+    if(renderer)loadModels()
     // The HUD uses a side view of the exact same weapon. Photograph it once
     // per unlock with the stage renderer, before rendering the regular view.
     // This avoids another WebGL context, network resources or external icons.
@@ -712,7 +727,7 @@ const Causeway = (() => {
       const {calls,triangles}=softwareStage?softwareStage.stats():renderer.info.render
       return {calls,triangles,weapons:!!rack&&!softwareStage,overflow:batch.overflow+scenery.overflow,software:!!softwareStage}
     }
-    return {start,finish,stats,portrait,get software(){return !!softwareStage},get actors(){return !!body&&!softwareStage}}
+    return {start,finish,stats,portrait,loadModels,get software(){return !!softwareStage},get actors(){return !!body&&!softwareStage}}
   }
   return {project,scale,create}
 })()

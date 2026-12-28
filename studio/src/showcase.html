@@ -122,7 +122,13 @@ const tab=(article,scene)=>article.entry+'?'+(typeof scene==='number'?'level='+s
 // On Pages send all play links to the progressive game entry points.
 if(/^https?:$/.test(location.protocol))for(const [i,item] of games.entries()){
  item.entry=item.site
- find('[data-game="'+i+'"] .actions a').href=tab(item,item.start)
+ const card=find('[data-game="'+i+'"]'),cover=card.querySelector('img')
+ card.querySelector('.actions a').href=tab(item,item.start)
+ // The poster may have failed before this script ran. Retry once, leaving
+ // an off-screen, lazy image alone until its first request actually fails.
+ const retry=()=>setTimeout(()=>{cover.src=cover.src+'?retry=1'},850)
+ if(cover.complete&&!cover.naturalWidth)retry()
+ else cover.addEventListener('error',retry,{once:true})
 }
 function locate(time){
  let index=0

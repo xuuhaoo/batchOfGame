@@ -688,6 +688,7 @@ page.on('request',r=>{if(!/^(file:|data:|blob:)/.test(r.url()))report.errors.pus
 try{
   await page.goto(entry)
   await page.waitForFunction(()=>window.lab?.run!==undefined)
+  await page.waitForFunction(()=>lab.run.stats().weapons)
   await page.evaluate(()=>Humans.ready)
   report.rules=await page.evaluate(install)
   if(!before&&args.includes('--showcase'))report.showcase=await showcase(page)

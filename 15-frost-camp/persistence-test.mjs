@@ -112,6 +112,7 @@ async function exercise(mode) {
     assert.equal(await level(),index,'关卡没有按预期切换')
     const text=await page.locator('#round').innerText()
     assert.equal(text.replace(/\s/g,''),label(index,count).replace(/\s/g,''),'顶栏关号不符')
+    if(mode==='webgl')await page.waitForFunction(()=>lab.run.inspect().visual==='WebGL')
     assert.equal((await inspect()).visual,mode==='webgl'?'WebGL':'Canvas','未进入指定渲染模式')
     assertClean()
   }
@@ -133,6 +134,7 @@ async function exercise(mode) {
     page.on('request',req=>{
       const url=req.url()
       if(!url.startsWith(root.href)&&!/^(data|blob|about):/.test(url))issue('非游戏资源 '+url)
+      if(mode==='fallback'&&/\/three\.js(?:\?|$)/.test(url))issue('兼容模式不应请求三维引擎')
     })
     page.on('requestfailed',req=>issue('加载失败 '+req.url()))
     page.on('websocket',()=>issue('出现 WebSocket 连接'))

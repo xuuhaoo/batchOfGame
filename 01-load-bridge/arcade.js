@@ -53,7 +53,8 @@ const Art = (()=>{
 })()
 const Game=(()=>{
  const $=id=>document.getElementById(id), c=$('board').getContext('2d'),sheet=$('sheet'),query=new URLSearchParams(location.search)
- const {clamp,txt,dot,star,rect}=Art, gameID=document.body.dataset.id, saveKey='seven.isles.'+gameID+(gameID==='05'?'.2':'.1')
+ const {clamp,txt,dot,star,rect}=Art, {id,saveVersion='1'}=document.body.dataset
+ const saveKey='seven.isles.'+id+'.'+saveVersion
  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
  const icons={
   levels:'<rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/>',
@@ -88,6 +89,27 @@ const Game=(()=>{
  let canSave=true
  const save=()=>{try{localStorage.setItem(saveKey,JSON.stringify(storage))}catch{canSave=false}}
  const fx=[],keys=new Set(), test=query.has('check')
+ // Load only groups declared in the game's HTML. Concurrent callers share
+ // one request and failed scripts remain in the template for the next try.
+ const loading=new Map()
+ function loadScripts(name,priority='low'){
+  if(!loading.has(name)){
+   const pending=$('load-'+name).content
+   const tasks=Array.from(pending.querySelectorAll('script'),source=>new Promise(resolve=>{
+    const script=document.importNode(source,true)
+    script.fetchPriority=priority
+    const finish=()=>{script.remove();resolve()}
+    script.onload=()=>{source.remove();finish()}
+    script.onerror=finish
+    document.head.append(script)
+   }))
+   loading.set(name,Promise.all(tasks).then(()=>{
+    loading.delete(name)
+    return !pending.childElementCount
+   }))
+  }
+  return loading.get(name)
+ }
  let spec,cfg,level=0,round,ending,now=0,offset=0,previous=0,delay=0,speed=1,toastDuration=0,held=null,losses=0,helped=false,frame=0,lastClick
  let ctx,noise,master
  function wake(){
@@ -107,7 +129,7 @@ const Game=(()=>{
  // Parameters follow the actual impact, shot interval or moving part.
  function sfx(id,k=1,g=1){
   if(!master||storage.mute||document.hidden||test||ctx.state!=='running')return
-  if(id==='gun')return typeof GunEffects!=='undefined'&&GunEffects.play(ctx,master,k,g)
+  if(cfg.sounds?.[id])return cfg.sounds[id](ctx,master,k,g)
   const t=ctx.currentTime
   function hit(type,from,to,duration,v=.2,lag=0){
     let o,hold,amp=ctx.createGain(),a=t+lag
@@ -368,7 +390,7 @@ const Game=(()=>{
   }
  }
  function back(){load(suspended?.i??storage.current??0)}
- const api={toast,burst,notice,sfx,actions,hint,keys,icon,reduced,draw,
+ const api={toast,burst,notice,sfx,actions,hint,keys,icon,reduced,draw,loadScripts,
   get time(){return now},get assisted(){return !!storage.assist},get helped(){return helped},get losses(){return losses},
   get level(){return level},get endless(){return endlessNo()},get spec(){return spec},get speed(){return speed},get scene(){return $('scene')},
   build(){if(cfg.builder)load(-1)},back,lesson(){if(cfg.builder)load(cfg.builder.lesson)},

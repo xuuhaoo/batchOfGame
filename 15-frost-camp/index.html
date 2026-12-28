@@ -5,19 +5,28 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#24211c">
 <title>长冬炉城 · 雪城经营</title>
+<style>
+#startup:not([hidden]){position:fixed;inset:0;z-index:9;display:grid;justify-items:center;align-content:center;gap:14px;text-align:center;color:#fffaf1;background:radial-gradient(ellipse at 50% 38%,#ffffff13,transparent 64%),var(--ink);padding:24px}
+#startup strong{font-size:clamp(30px,9vw,48px);letter-spacing:.1em;text-indent:.1em}
+#startup p{font-size:15px;font-weight:500;max-width:22em;line-height:1.75;margin:0 0 14px}
+#startup progress{width:min(76vw,300px);height:10px;accent-color:var(--theme)}
+#startup span{font-size:14px;color:#fffbe6cc;font-variant-numeric:tabular-nums}
+#startup button:not([hidden]){padding:0 24px;border:1px solid var(--theme);border-radius:4px;color:inherit}
+#startup [hidden]{display:none}
+</style>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2324211c'/%3E%3Cpath d='M24 16L49 32 24 48Z' fill='%23bd9451'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="./style.css?v=f16bdb2d">
 <link rel="stylesheet" href="./winter.css?v=83fbe5b6">
-<script defer src="./arcade.js?v=9438f595"></script>
-<script defer src="./three.js?v=cca54e24"></script>
+<template id="load-scene"><script defer src="./three.js?v=cca54e24"></script></template>
+<script defer src="./arcade.js?v=39ee232c"></script>
 <script defer src="./powder.js?v=35b3dc9c"></script>
-<script defer src="./mini3d.js?v=568a6ba3"></script>
+<script defer src="./mini3d.js?v=cfd4238c"></script>
 <script defer src="./camp.js?v=6c319a93"></script>
 <script defer src="./defense.js?v=2ae202cd"></script>
 <script defer src="./fishing.js?v=fce55fba"></script>
 <script defer src="./town.js?v=a85830fe"></script>
 <script defer src="./levels.js?v=5ab59e06"></script>
-<script defer src="./game.js?v=4b4c2db7"></script>
+<script defer src="./game.js?v=9323a1b5"></script>
 </head>
 <body style="--theme:#bd9451;--ink:#24211c" data-id="15">
 <main id="stage">
@@ -35,4 +44,40 @@
 <noscript>请先启用 JavaScript，再开始游戏。</noscript>
 </main>
 <dialog aria-labelledby="sheet-title" id="sheet"></dialog>
+<aside id="startup" hidden>
+  <strong>长冬炉城</strong><p>先伐木给炉火添柴，再沿河捕鱼、筑墙守城。</p>
+  <progress aria-label="启动文件" value="0"></progress>
+  <span role="status">正在准备游戏</span>
+  <button type="button" hidden>重新加载</button>
+</aside>
+<script>
+(()=>{
+ const panel=document.getElementById('startup'),stage=document.getElementById('stage')
+ const bar=panel.querySelector('progress'),status=panel.querySelector('span'),retry=panel.querySelector('button')
+ panel.hidden=false
+ stage.inert=true
+ const scripts=Array.from(document.scripts).filter(s=>s.defer)
+ bar.max=scripts.length
+ retry.onclick=()=>location.reload()
+ const slow=setTimeout(()=>{retry.hidden=false},12000)
+ function fail(){
+   bar.hidden=true
+   status.textContent='游戏启动失败，请检查网络后重试'
+   retry.hidden=false
+ }
+ for(const script of scripts){
+   script.onerror=fail
+   script.onload=()=>{if(!bar.hidden)status.textContent='已加载启动文件 '+(++bar.value)+' / '+bar.max}
+ }
+ addEventListener('error',fail)
+ document.addEventListener('DOMContentLoaded',()=>{
+   clearTimeout(slow)
+   removeEventListener('error',fail)
+   const missingStyle=Array.from(document.querySelectorAll('link[rel=stylesheet]')).some(link=>!link.sheet)
+   if(bar.hidden||!document.getElementById('round').textContent||missingStyle)return fail()
+   stage.inert=false
+   panel.remove()
+ })
+})()
+</script>
 </body></html>

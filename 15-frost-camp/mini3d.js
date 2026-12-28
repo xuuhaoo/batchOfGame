@@ -3,7 +3,7 @@
 // 雪地微缩场景。投影尺寸与 game.js 一致，世界的 Y 轴向上，Z 轴朝向玩家。
 const FrostView = (() => {
   const {PI,tau,clamp,mix,rng,oval,rect,rad,grad,line,dot,path}=Art
-  const D=.68, V=Math.sqrt(1-D*D), T=typeof THREE==='undefined'?null:THREE
+  const D=.68, V=Math.sqrt(1-D*D)
   const W=432,H=800, X=216
 
   const snowTop=0xf5fdff, snowBlue=0xb7d7f0, iron=0x404769, brass=0xe59130
@@ -14,7 +14,7 @@ const FrostView = (() => {
     dusk: ['#6366ae','#b7c6f4','#cedcf9','#7a99d6',0xb4c9ff,0xffcda9,0x7464ad],
     night:['#274676','#7699da','#96b2e7','#4267a9',0x83b8ff,0xcbdefa,0x414283]
   }
-  let renderer=null, material, emissive, softTex, haloTex, close=false
+  let T,renderer=null, material, emissive, softTex, haloTex, close=false
   const geometry=new Map(), colors=new Map()
   const glow = c=>c+0x1000000
 
@@ -816,11 +816,7 @@ const FrostView = (() => {
     })
   }
 
-  function initialize(api) {
-    if(!T || !api.scene)return false
-    if(renderer)return !renderer.getContext().isContextLost()
-    const context=api.scene.getContext('webgl2',{antialias:true,alpha:false,powerPreference:'low-power'})
-    if(!context)return false
+  function initialize(api,context) {
     renderer=new T.WebGLRenderer({canvas:api.scene,antialias:true,context})
     renderer.setPixelRatio(clamp(window.devicePixelRatio||1,1.6,2))
     renderer.setSize(W,H,false)
@@ -835,7 +831,6 @@ const FrostView = (() => {
       c.fillStyle=rad(c,64,64,64,'#fff','#ffffff86','#ffffff38','#ffffff0d','#ffffff00')
       c.fillRect(0,0,128,128)
     },128,128,1))
-    return true
   }
 
   // 角色近景沿用游戏里的骨架、材质和动作。展示台只在第一次点开人物时创建。
@@ -1334,8 +1329,21 @@ const FrostView = (() => {
       if(camp?.complete)wide()
       else camp?.addEventListener('load',wide,{once:true})
     })
-    if(initialize(api))return diorama(s,land,ground)
-    return {webgl:false,draw:(c,t,goal)=>fallback(c,s,t,ground,land,goal),dispose:()=>{}}
+    if(renderer&&!renderer.getContext().isContextLost())return diorama(s,land,ground)
+    // Play on the same camp and camera while the optional 3D renderer loads.
+    // A level switch disposes its view, but keeps the one in-flight download.
+    let disposed=false
+    const view={webgl:false,draw:(c,t,goal)=>fallback(c,s,t,ground,land,goal),dispose(){disposed=true}}
+    if(!renderer&&api.scene)requestAnimationFrame(()=>setTimeout(async()=>{
+      if(disposed)return
+      const context=api.scene.getContext('webgl2',{antialias:true,alpha:false,powerPreference:'low-power'})
+      if(!context||!await api.loadScripts('scene')||disposed||context.isContextLost())return
+      T=THREE
+      initialize(api,context)
+      Object.assign(view,diorama(s,land,ground))
+      api.draw()
+    },0))
+    return view
   }
 
   return {make,art,stamp,frame,text,waterway}

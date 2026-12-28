@@ -203,9 +203,12 @@ async function testGame(browser, game) {
   // the document. verify.mjs --loading exercises play while requests stall.
   async function checkTextures(page) {
     if (!game.atlases) return
+    await page.waitForFunction(()=>!document.querySelector('#scene').getContext('webgl2') ||
+      (typeof Humans!=='undefined'&&!document.querySelector('#load-models').content.childElementCount))
     const keys = await page.evaluate(async () => {
+      if (!document.querySelector('#scene').getContext('webgl2')) return null
       await Humans.ready
-      return document.querySelector('#scene').getContext('webgl2') ? Object.keys(HERO_ART).sort() : null
+      return Object.keys(HERO_ART).sort()
     })
     if (keys) assert.deepEqual(keys,game.atlases.flat().sort(),'分批贴图未全部到达')
   }

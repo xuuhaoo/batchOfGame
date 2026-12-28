@@ -139,7 +139,7 @@ async function app(browser){
   page.on('console',m=>{if(m.type()==='error')errors.push(m.text())})
   page.on('request',r=>{if(!/^(file|data|blob):/.test(r.url()))errors.push(r.url())})
   await page.goto(entry)
-  await page.waitForFunction(()=>window.lab?.run!==undefined,null,{timeout:20000})
+  await page.waitForFunction(()=>window.lab?.run?.stats().software||window.lab?.run?.stats().weapons,null,{timeout:20000})
   await page.evaluate('window.pilot='+pilot.toString())
   await page.evaluate(installTests)
   return page
@@ -695,13 +695,22 @@ async function solve(page){
 async function testLoading(browser){
   const page=await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'})
   const seen=[],delayed=new Map(),host='https://arcade.invalid/batchOfGame/05-arsenal-run/'
-  const faults=[]
-  let armoryRequests=0
+  const faults=[],models=[]
+  let armoryRequests=0,starts=0
   page.on('pageerror',e=>faults.push(e.message))
   await page.route(host+'*',async route=>{
     const file=route.request().url().slice(host.length).split('?')[0]
     if(!/^[a-z0-9-]+\.(html|css|js)$/i.test(file))return route.abort()
     const key=file.match(/^hero-art-(\w+)\.js$/)?.[1]
+    if(file==='game.js'&&++starts===1){
+      await new Promise(resolve=>delayed.set('startup',resolve))
+      return route.fulfill({status:503,body:'unavailable'})
+    }
+    if(['sculpt.js','weapons.js','humans.js'].includes(file)){
+      models.push(file)
+      if(file==='weapons.js')await new Promise(resolve=>delayed.set('weapons',resolve))
+      if(file==='sculpt.js'&&models.filter(n=>n===file).length===1)return route.fulfill({status:404,body:'missing'})
+    }
     if(file==='armory.js'){
       if(++armoryRequests===1)return route.fulfill({status:404,body:'missing'})
       await new Promise(resolve=>delayed.set('armory',resolve))
@@ -718,12 +727,41 @@ async function testLoading(browser){
     assert(seen.includes(key),'未请求 '+key)
   }
   try{
-    await page.goto(host+'index.html?check',{waitUntil:'domcontentloaded'})
+    await page.goto(host+'index.html?check',{waitUntil:'commit'})
+    await page.waitForFunction(()=>{
+      const bar=document.querySelector('#startup progress')
+      return bar&&bar.value>0&&bar.value===bar.max-1
+    })
+    assert(await page.locator('#startup').isVisible())
+    assert.deepEqual(models,[],'必要脚本未完成时不应加载精细模型')
+    assert.deepEqual(seen,[])
+    delayed.get('startup')()
+    await page.locator('#startup [role=status]').filter({hasText:'失败'}).waitFor()
+    if(shots)await page.screenshot({path:out+'startup-retry.png'})
+    await page.locator('#startup button').click()
     await page.waitForFunction(()=>window.lab?.run)
+    assert.equal(await page.locator('#startup').count(),0)
+    assert.equal(starts,2)
+    assert(await page.evaluate(()=>{
+      lab.run.down(216,630)
+      lab.advance(24)
+      const stats=lab.run.stats()
+      return lab.run.state.time>.3&&stats.triangles>0&&!stats.weapons&&!stats.software
+    }),'WebGL 精细模型尚未到达时应可战斗')
+    await page.locator('#pause').click()
+    await page.locator('#sheet button').filter({hasText:'正在加载角色'}).waitFor()
+    delayed.get('weapons')()
+    const retry=page.locator('#sheet button').filter({hasText:'重试加载角色'})
+    await retry.waitFor()
+    assert.deepEqual(seen,[],'模型尚未到齐时不应请求贴图')
+    await retry.click()
+    await page.locator('#sheet [data-cmd=cast]').waitFor()
+    assert.deepEqual(models.sort(),['humans.js','sculpt.js','sculpt.js','weapons.js'],'只重试失败的模型文件')
+    await page.locator('#sheet [data-cmd=close]').click()
     await waitFor('combat')
     assert.deepEqual(seen,['combat'])
     assert(await page.evaluate(()=>{
-      lab.run.down(216,630)
+      if(lab.run.state.time<.3||!lab.run.stats().weapons)return false
       lab.advance(45)
       return lab.run.state.time>.5&&lab.run.stats().triangles>0&&!HERO_ART.combat
     }),'首批贴图尚未到达时应可操作并显示角色')
@@ -762,7 +800,7 @@ async function testLoading(browser){
     await page.locator('#armory[open]').waitFor()
     assert.equal(armoryRequests,2,'试射场已加载后不应重复请求')
     assert.deepEqual(faults,[])
-    console.log('首批挂起可战斗、超时与迟到补图、单图 404、切关复用、试射场按需加载和失败重试通过')
+    console.log('启动进度和重试、模型挂起开战、单文件补载、贴图超时与迟到、单图 404、切关复用、试射场按需加载和失败重试通过')
   }finally{
     for(const resume of delayed.values())resume()
     await page.close()

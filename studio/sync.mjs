@@ -14,7 +14,7 @@ for (const pkg of ['three','planck']){
    absWorkingDir:process.cwd(),bundle:true,format:'iife',globalName:pkg==='three'?'THREE':'planck',minify:true,legalComments:'inline',outfile:file
  })
 }
-for(const {dir,id,title,tag,ink,color,extra,atlases,skin,art=[],onDemand=[]} of catalog){
+for(const {dir,id,title,tag,ink,color,extra,atlases,skin,intro,saveVersion,art=[],onDemand={}} of catalog){
  if(process.argv.some(arg=>/^\d\d$/.test(arg))&&!process.argv.includes(id))continue
  const dest='../'+dir+'/'
  // The Pages cache can retain old scripts across a deploy. Only the URL of
@@ -39,10 +39,51 @@ for(const {dir,id,title,tag,ink,color,extra,atlases,skin,art=[],onDemand=[]} of 
    }
    return `<script data-batch="${i}" data-atlas="${key}" fetchpriority="low" src="${asset(filename)}"></script>`
  }))
- const scripts=[...libs,'levels','game'].map(n=>{
-   const tag=`<script defer src="${asset(n+'.js')}"></script>`
-   return onDemand.includes(n)?`<template id="load-${n}">${tag}</template>`:tag
- }).join('\n')
+ const deferred=new Set(Object.values(onDemand).flat())
+ const script=n=>`<script defer src="${asset(n+'.js')}"></script>`
+ const scripts=[
+   ...Object.entries(onDemand).map(([key,names])=>`<template id="load-${key}">${names.map(script).join('')}</template>`),
+   ...[...libs,'levels','game'].filter(n=>!deferred.has(n)).map(script)
+ ].join('\n')
+ // Keep the loading view inside the document so the first slow script
+ // cannot hold it up. Only parser-inserted startup scripts count here.
+ const startup=intro?`
+<aside id="startup" hidden>
+  <strong>${title}</strong><p>${intro}</p>
+  <progress aria-label="启动文件" value="0"></progress>
+  <span role="status">正在准备游戏</span>
+  <button type="button" hidden>重新加载</button>
+</aside>
+<script>
+(()=>{
+ const panel=document.getElementById('startup'),stage=document.getElementById('stage')
+ const bar=panel.querySelector('progress'),status=panel.querySelector('span'),retry=panel.querySelector('button')
+ panel.hidden=false
+ stage.inert=true
+ const scripts=Array.from(document.scripts).filter(s=>s.defer)
+ bar.max=scripts.length
+ retry.onclick=()=>location.reload()
+ const slow=setTimeout(()=>{retry.hidden=false},12000)
+ function fail(){
+   bar.hidden=true
+   status.textContent='游戏启动失败，请检查网络后重试'
+   retry.hidden=false
+ }
+ for(const script of scripts){
+   script.onerror=fail
+   script.onload=()=>{if(!bar.hidden)status.textContent='已加载启动文件 '+(++bar.value)+' / '+bar.max}
+ }
+ addEventListener('error',fail)
+ document.addEventListener('DOMContentLoaded',()=>{
+   clearTimeout(slow)
+   removeEventListener('error',fail)
+   const missingStyle=Array.from(document.querySelectorAll('link[rel=stylesheet]')).some(link=>!link.sheet)
+   if(bar.hidden||!document.getElementById('round').textContent||missingStyle)return fail()
+   stage.inert=false
+   panel.remove()
+ })
+})()
+</script>`:''
  write(dest+'index.html',`<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -50,11 +91,19 @@ for(const {dir,id,title,tag,ink,color,extra,atlases,skin,art=[],onDemand=[]} of 
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="${ink}">
 <title>${title} · ${tag}</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23${ink.slice(1)}'/%3E%3Cpath d='M24 16L49 32 24 48Z' fill='%23${color.slice(1)}'/%3E%3C/svg%3E">
+${intro?`<style>
+#startup:not([hidden]){position:fixed;inset:0;z-index:9;display:grid;justify-items:center;align-content:center;gap:14px;text-align:center;color:#fffaf1;background:radial-gradient(ellipse at 50% 38%,#ffffff13,transparent 64%),var(--ink);padding:24px}
+#startup strong{font-size:clamp(30px,9vw,48px);letter-spacing:.1em;text-indent:.1em}
+#startup p{font-size:15px;font-weight:500;max-width:22em;line-height:1.75;margin:0 0 14px}
+#startup progress{width:min(76vw,300px);height:10px;accent-color:var(--theme)}
+#startup span{font-size:14px;color:#fffbe6cc;font-variant-numeric:tabular-nums}
+#startup button:not([hidden]){padding:0 24px;border:1px solid var(--theme);border-radius:4px;color:inherit}
+#startup [hidden]{display:none}
+</style>\n`:''}<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23${ink.slice(1)}'/%3E%3Cpath d='M24 16L49 32 24 48Z' fill='%23${color.slice(1)}'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="${asset('style.css')}">${skin?`\n<link rel="stylesheet" href="${asset(skin+'.css')}">`:''}${chunks?`\n<template id="atlases">\n${chunks.join('\n')}\n</template>`:''}
 ${scripts}
 </head>
-<body style="--theme:${color};--ink:${ink}" data-id="${id}">
+<body style="--theme:${color};--ink:${ink}" data-id="${id}"${saveVersion?` data-save-version="${saveVersion}"`:''}>
 <main id="stage">${art.map(key=>`\n<template id="art-${key}"><img decoding="async" alt="" src="${asset('assets/'+key+'.webp')}"></template>`).join('')}
 <h1 class="sr">${title}</h1>
 <canvas id="scene" aria-hidden="true"></canvas>
@@ -66,6 +115,6 @@ ${scripts}
 <div id="toolbar"></div><p id="toast" role="status"></p>
 <noscript>请先启用 JavaScript，再开始游戏。</noscript>
 </main>
-<dialog aria-labelledby="sheet-title" id="sheet"></dialog>
+<dialog aria-labelledby="sheet-title" id="sheet"></dialog>${startup}
 </body></html>`)
 }

@@ -22,6 +22,7 @@ async function visit({id,dir}){
   p.on('request',req=>{if(!/^(file:|data:|blob:)/.test(req.url()))errors.push(req.url())})
   await p.context().setOffline(true)
   await p.goto(pathToFileURL(join(home,dir,'index.html')).href+'?check')
+  await p.waitForFunction(()=>lab.run.stats().weapons)
   await p.evaluate(()=>Humans.ready.then(()=>lab.draw()))
   const held=p.locator('#armory .grip'),open=p.locator('#sheet [data-cmd=armory]'),panel=p.locator('#armory')
   const click=async selector=>p.locator('#armory '+selector).click()
