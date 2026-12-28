@@ -1062,13 +1062,26 @@ async function suite(group){
     log('最长跨在 320×568 与 568×320 交替施工，三车试验并从结算返回关卡')
   }
   const structures=async()=>{
-    for(let number=16;number<=23;number++){
-      await open('level='+number)
+    await open('level=16')
+    const last=await page.evaluate(()=>lab.cfg.levels.length)
+    for(let number=16;number<=last;number++){
+      if(number!==16)await open('level='+number)
       const cfg=await stage()
-      assert(cfg.steps?.length&&cfg.road&&cfg.ground,'第 '+number+' 关尚未接入新结构')
       phase='第 '+number+' 关 '+cfg.title
-      assert.equal(cfg.road.length,cfg.span+1)
-      assert.equal(cfg.ground.length,cfg.span+1)
+      if(number<=23||cfg.road){
+        assert(cfg.steps?.length&&cfg.road&&cfg.ground,'第 '+number+' 关尚未接入新结构')
+        assert.equal(cfg.road.length,cfg.span+1)
+        assert.equal(cfg.ground.length,cfg.span+1)
+      }
+      if(cfg.design){
+        const before=await state()
+        await click('[data-design]',true)
+        assert.equal(await loc('#sheet-title').innerText(),cfg.design[0])
+        assert.equal(await loc('#design select').count(),0,'首次建造前应没有试车数据')
+        await audit(phase+'设计课')
+        await command('close')
+        sameEditor(before,await state(),'看设计课不应影响施工')
+      }
       await audit(phase)
       if(number===16)await archEditing(cfg,cfg.steps[0])
       else{
@@ -1097,7 +1110,8 @@ async function suite(group){
           assert.match(await reject([0,cfg.ground[0]],[5,cfg.ground[5]],'穿过岩床的拱被接受'),/岩石|岩床|岩面/)
           await shot('rock-boundary','岩面挡住低拱时给出说明，不扣费')
         }
-        for(const [i,step] of cfg.steps.entries()){
+        const steps=cfg.steps??cfg.solution.filter(b=>b[2]!=='deck')
+        for(const [i,step] of steps.entries()){
           const how=number===17&&i===0?'pier-tap':['touch','taps','mouse'][(i+number)%3]
           const next=await install(step,i,how,number===18&&i===0?'一笔跨越多个高程的路面':'')
           if(number===18&&step[2]==='deck'){
@@ -1123,12 +1137,23 @@ async function suite(group){
       await shot('level-'+number,cfg.title+' · 完成建造')
       const driven=await drive(true,{photo:number===23?'convoy':'',during:number===23})
       assert.equal(driven.end.stars,3,'提示结构没有获得三星')
+      if(cfg.design){
+        await click('#sheet .readback:not([data-trials])',true)
+        await audit(phase+'拉压图')
+        assert.equal(await loc('#design select option').count(),1)
+        assert.equal(await loc('#design svg circle').count(),1,'应标出最吃力的构件')
+        assert(!(await loc('#design svg').innerHTML()).match(/NaN|undefined/))
+        assert((await loc('#design .caption').innerText()).includes(Number((driven.peak*100).toFixed(1))+'%'),'拉压图峰值与试车结果不一致')
+        if(number===40||number===24)await shot('stress-'+number,cfg.title+' · 拉压图')
+        await command('close',true)
+        assert.equal((await state()).dialog,'win')
+      }
       publish()
     }
-    log('第 16 至 23 关实际点按和拖动建造，验证逐步提示、路面高程、立墩、搭拱与多车试车')
+    log('第 16 至 '+last+' 关实际点按和拖动建造，验证逐步提示、路面高程、立墩、搭拱、斜吊索、设计课与拉压图')
     await command('next',true)
     assert.equal((await state()).endless,1,'末关未接续至无尽挑战')
-    await shot('endless','第 23 关进入无尽挑战')
+    await shot('endless','第 '+last+' 关进入无尽挑战')
     await click('#levels',true)
     await command('infinite',true)
     await loc('#challenge').fill('2')

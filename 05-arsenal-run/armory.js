@@ -120,7 +120,9 @@ const Armory=(()=>{
     function home(){yaw=wield?.71:.24;elevation=wield?.076:.136;lens(1)}
     q('.grip').onclick=e=>{
       wield=!wield
-      if(wield&&!human)human=Humans.create(scene,{close:true,isolated:true,keyDir:new T.Vector3(.63,.89,-.43)})
+      if(wield&&!human){
+        human=Humans.create(scene,{close:true,isolated:true,invalidate,keyDir:new T.Vector3(.63,.89,-.43)})
+      }
       e.currentTarget.setAttribute('aria-pressed',String(wield))
       e.currentTarget.textContent=wield?'看单枪':'持枪'
       choose(index)

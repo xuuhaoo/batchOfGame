@@ -113,7 +113,9 @@ async function physical(page,browser){
   assert.ok(metrics.iceSlip>metrics.drySlip+.3)
   assert.ok(metrics.loadedSag>metrics.suspendedSag+.2)
   assert.ok(metrics.loadedMoment>metrics.suspendedMoment*1.4)
-  assert.ok(metrics.deepest>395&&metrics.deepest<415)
+  // Road centre sits 4.2 px below the wearing course. At impact its
+  // underside must not tunnel through the recessed seat at y=424.88.
+  assert.ok(metrics.deepest>418&&metrics.deepest+4.2<424.88)
   assert.ok(metrics.fragments===2&&metrics.cutSpan>13)
   assert.equal(metrics.states,1)
   console.log('物理量与 30 / 60 / 90 / 120 / 144 Hz 一致性',metrics)
@@ -148,6 +150,47 @@ async function physical(page,browser){
   assert.equal(new Set(playback.map(r=>r.pose)).size,1)
   console.log('慢放、原速与两倍播放的终点姿态一致',playback.map(p=>[p.speed,p.age]))
   await live.close()
+}
+
+async function roadControl(page){
+  const steps=await page.evaluate(()=>{
+    function drive(strips){
+      lab.load(0)
+      const r=lab.run
+      for(let i=0;i<strips.length;i++)for(let n=0;n<'.+-'.indexOf(strips[i]);n++){
+        const x=46+48*i
+        r.down(x,670);r.up(x,670)
+      }
+      const before=r.state.strips,pts=r.state.points.length
+      qRoad.draw(lab.spec.sample)
+      let max=0,lo=Infinity,hi=-Infinity,step=0,air=0
+      for(let i=0;i<600&&!lab.end;i++){
+        lab.advance(1,false)
+        const f=r.state.frame
+        max=Math.max(max,f.speed)
+        if(i<48)continue
+        lo=Math.min(lo,f.y);hi=Math.max(hi,f.y)
+        for(const point of [f.road[0],f.road.at(-1)])step=Math.max(step,Math.abs(point[1]-4.2-415))
+        air=Math.max(air,f.airtime)
+      }
+      const {speed,won,failure,x,exitSpeed}=r.state.frame
+      return {before,pts,won,failure,x,exitSpeed,speed,max,step,range:hi-lo,air}
+    }
+    const results=['........','...+....','++..--..','++++++++','--......'].map(drive)
+    lab.api.retry()
+    const retry=lab.run.state
+    lab.run.key('Digit1')
+    return {results,retained:retry.strips,edit:lab.run.state.strips,points:retry.points.length}
+  })
+  const [flat,accelerated,checked,over,halt]=steps.results
+  assert(flat.won&&flat.step<1&&flat.range<1.5&&flat.air===0,JSON.stringify(flat))
+  assert(accelerated.won&&accelerated.max>flat.max*1.3)
+  assert(checked.won&&checked.max>checked.speed*1.35&&checked.pts===0)
+  assert(over.failure==='overshoot'&&over.x>=430&&over.exitSpeed>14&&!over.won)
+  assert(halt.failure==='stalled'&&Math.abs(halt.speed)<15&&halt.x<220)
+  assert.equal(steps.retained,'--......');assert.equal(steps.edit,'.-......')
+  assert(steps.points>1)
+  console.log('桥头落差、车身起伏、八段调速、冲出、停驶与改线保留设置通过',JSON.stringify(flat))
 }
 
 async function routes(page){
@@ -334,7 +377,7 @@ async function touch(browser){
   try{
     console.log('Google Chrome',browser.version())
     const page=await browser.newPage({viewport:{width:432,height:800},reducedMotion:'reduce'})
-    await init(page);await input(page);await touch(browser);await physical(page,browser);await routes(page)
+    await init(page);await input(page);await touch(browser);await physical(page,browser);await roadControl(page);await routes(page)
     if(process.argv.includes('--jitter'))await jitter(page)
     assert.deepEqual(errors,[])
     console.log('回归通过')

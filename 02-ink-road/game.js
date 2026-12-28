@@ -74,14 +74,24 @@ const InkRally=(()=>{
   // side-view tyre represents one axle. Vehicle position is never animated
   // along the stroke. Gravity, ground contact and motor reactions drive it.
   const gravity=9.80665,substeps=8,h=1/(60*substeps)
-  function makeRide(s,points){
+  // Eight equal horizontal sectors. A vertical measurement keeps positions
+  // stable when a player adds bends, draws backwards or edits one control point.
+  const sector=(s,x)=>Math.floor((x-s.ledges[0])*8/(s.ledges[2]-s.ledges[0]))
+  const signLimit=s=>s.limit||14
+  function makeRide(s,points,strips=s.strips||'........'){
+    let strip='.',stall=0,runaway=false,exitSpeed=0,overTime=0
     const g=s.gravity||gravity,world=new World(new Vec2(0,g))
     world.setContinuousPhysics(true)
     const startY=s.ledges[1]-tyre-hub-.55
     const carMaterial={friction:.18,restitution:.025,filterGroupIndex:-1,filterCategoryBits:2}
     for(const [x,y,u,ice] of ledges(s)){
       const b=world.createBody({position:V((x+u)/2,y+220),userData:ice?'ice':'land'})
-      b.createFixture(new Box((u-x)/ppm/2,220/ppm),{friction:ice?.018:1.14})
+      // The tyres touch the finished wearing course. Ink seats on a recessed
+      // bearing below it, free to slide or fall off. Planck adds a 1 cm skin
+      // to each polygon in contact, in addition to the visible deck thickness.
+      const seat=2*(radius+.01*ppm)
+      b.createFixture(new Box((u-x)/ppm/2,220/ppm),{filterMaskBits:2,friction:ice?.018:1.14})
+      b.createFixture(new Box((u-x)/ppm/2,220/ppm,V(0,seat)),{filterMaskBits:1,friction:ice?.018:1.14})
     }
     const bridge=Ink.deck(world,points,radius)
     const car=world.createDynamicBody({position:V(startX,startY),angularDamping:.42,linearDamping:.016,bullet:true,userData:'car'})
@@ -174,12 +184,12 @@ const InkRally=(()=>{
       // A finite torque envelope, overrun clutch, and rolling resistance
       // keep the drive independent of the screen position and frame rate.
       const ramp=clamp((time-.21)/.49,0,1),idle=ramp*ramp*(3-2*ramp)
-      const rate=s.drive||10.6,omega=rim.getAngularVelocity()-car.getAngularVelocity()
-      const target=rate*idle
+      const rate=strip==='+'?40:(s.drive||10.6),omega=rim.getAngularVelocity()-car.getAngularVelocity()
+      const target=strip==='-'?0:rate*idle
       const demand=clamp((target-omega)/2.3,0,1)
       const available=30*(1-.23*clamp(omega/rate,0,1)**2)
       joint.setMotorSpeed(target)
-      joint.setMaxMotorTorque(driving?mix(.72,available,demand):0)
+      joint.setMaxMotorTorque(!driving||runaway?0:strip==='-'?13:mix(.72,available,demand))
       b.applyTorque(-.016*w.load*(tyre/ppm)*Math.tanh(b.getAngularVelocity()),true)
       w.impulse=0;w.skid=0
     }
@@ -231,6 +241,10 @@ const InkRally=(()=>{
       const dt=1/60
       age+=dt
       impact=0;hit=null
+      // Both motors respond to a road strip under the vehicle. Without
+      // contact there is no boost or braking, even directly over a strip.
+      const band=strips[sector(s,car.getPosition().x*ppm)]
+      strip=band&&band!=='.'&&wheels.some(w=>contact(w.b)==='ink')?band:'.'
       for(let i=0;i<substeps&&!failure;i++){
         const time=age-dt+(i+1)*h
         if(blades.length){
@@ -254,12 +268,22 @@ const InkRally=(()=>{
       if(x>=bestX+3){bestX=x;stationary=0}
       else stationary+=dt
       upside=tilt<-.14?upside+dt:0
+      const velocity=car.getLinearVelocity()
+      const speed=Math.abs(velocity.x)*3.6
+      const landed=[front,rear].some(k=>k==='land'||k==='ice')||(front&&rear&&x>finishX-10)
+      stall=strip==='-'&&speed<.72&&Math.abs(velocity.y)<.24?stall+dt:0
       if(y+16>water||x<-25)failure='water'
       else if(upside>.37)failure='flip'
-      else if(x>=finishX-25&&y<s.ledges[3]+6&&tilt>.3&&
-        ([front,rear].some(k=>k==='land'||k==='ice')||(front&&rear&&x>finishX-10)))won=true
-      else if(x>439)failure='overshoot'
-      else if(stationary>2.45||age>11){
+      else if(stall>.55)failure='stalled'
+      else if(runaway){
+        overTime+=dt
+        if(x>430||overTime>.55)failure='overshoot'
+      }else if(x>439)failure='overshoot'
+      else if(x>=finishX-25&&y<s.ledges[3]+6&&tilt>.3&&landed){
+        exitSpeed=speed
+        if(speed<=signLimit(s))won=true
+        else runaway=true
+      }else if(stationary>2.45||age>11){
         const below=pos(bridge.b)[1]>water
         failure=below?'slip':rear==='ice'||front==='ice'?'ice':x<s.ledges[0]+4?'lip':'stuck'
       }
@@ -293,7 +317,7 @@ const InkRally=(()=>{
           rim:pos(w.rim),spin:w.rim.getAngle(),slip:w.slip,travel:w.joint.getJointTranslation()*ppm,
           nx:w.nx,ny:w.ny,torque:w.joint.getMotorTorque(1/h)
         })),
-        weight,gravity:g,impact,hit,deck:fragments?[]:bridge.joints.map(j=>j.getReactionTorque(1/h)),
+        weight,gravity:g,impact,hit,strip,stall,runaway,exitSpeed,deck:fragments?[]:bridge.joints.map(j=>j.getReactionTorque(1/h)),
         road:fragments?[]:bridge.worldPoints(),
         fragments:fragments?.map(r=>r.worldPoints()),split:severed?.projection,
         age,mask,coin:mask===(1<<pickups.length)-1,failure,won,airtime,biggestJump,land,cut,slip:!fragments&&pos(bridge.b)[1]>water}
@@ -592,9 +616,9 @@ const InkRally=(()=>{
     }
     c.restore()
   }
-  function instruments(c,f){
+  function instruments(c,f,limit){
     const speed=Math.max(0,Math.abs(f.speed)/ppm*3.6)
-    const quality=clamp(speed/13,0,1),start=.78*PI,end=2.22*PI
+    const quality=clamp(speed/(limit*1.3),0,1),start=.78*PI,end=2.22*PI
     rect(c,93,134,246,57,20,'#112b43e8','#d5eeffbe',1.5)
     c.save();c.translate(124,164)
     c.beginPath();c.arc(0,0,17,start,end);fill(c,null,'#53718a',4)
@@ -605,8 +629,8 @@ const InkRally=(()=>{
     }
     c.rotate(mix(start,end,quality));line(c,-4,0,13,0,'#ffb831',2.4)
     dot(c,0,0,3,'#fff2cf');c.restore()
-    txt(c,speed.toFixed(1),181,154,22,'#fff')
-    txt(c,'公里 / 时',181,175,12,'#cadfe7')
+    txt(c,speed.toFixed(1),181,154,22,speed>limit?'#ff947a':'#fff')
+    txt(c,'限速 '+limit,181,175,12,'#cadfe7')
     line(c,216,145,216,180,'#ffffff50',1)
     for(let j=0;j<2;j++){
       const w=f.wheels[1-j],y=152+j*21
@@ -736,6 +760,8 @@ const InkRally=(()=>{
       return ['路被锯断了',high?'压低这一段桥面，别碰到上方的锯齿。':'把路画高一些，给下面的锯齿留出空隙。',f.split||f.cut]
     }
     if(f.failure==='blade')return ['车碰到了锯片','留出整辆车的高度，检查一下前后轮经过时的位置。',f.cut]
+    if(f.failure==='stalled')return ['制动过度，车停了','连续减速会把车刹停。改线时点红色路段，恢复普通路面或在坡前加速。',[f.x,f.y+19]]
+    if(f.failure==='overshoot'&&f.exitSpeed)return ['超速冲出终点',`过线 ${f.exitSpeed.toFixed(1)} 公里/时，限速 ${signLimit(s)}。把下坡后段改为减速带，或减少绿色加速带。`,[finishX,z]]
     if(f.failure==='overshoot')return ['飞得太远了','把最后一段画缓，让车轮能落在终点前。',[r,z]]
     if(f.failure==='flip')return ['小车翻了个身','拐弯处别画得太尖。把长坡分成两段，末端画平一些。',hit]
     if(low&&(f.slip||Math.max(leftGap,rightGap)>-1)){
@@ -762,11 +788,48 @@ const InkRally=(()=>{
     const announce=str=>{status.textContent=str}
     const markers=coins(s)
     const [a,b,u,v]=s.ledges
+    const strips=Array.from(old?.strips||s.strips||'........')
+    let pressed=-1
+    const limitKph=signLimit(s)
+    const stripName=k=>k==='+'?'加速':k==='-'?'减速':'普通'
+    function cycle(i){
+      strips[i]=strips[i]==='.'?'+':strips[i]==='+'?'-':'.'
+      const name=stripName(strips[i])
+      announce('第'+(i+1)+'段路改为'+name+'。')
+      api.sfx('tap',strips[i]==='+'?1.5:strips[i]==='-'?.8:1)
+    }
+    // Mark the same world-x intervals the drivetrain samples, including
+    // bent or reverse-drawn roads and pieces that slip on the ice.
+    function paintStrips(c,points){
+      if(!points?.length)return
+      for(let i=0;i<8;i++){
+        const type=strips[i]
+        if(type==='.')continue
+        const left=a+(u-a)*i/8,right=left+(u-a)/8,mid=(left+right)/2
+        const fast=type==='+'
+        for(let j=1;j<points.length;j++){
+          const [x,y]=points[j-1],[x1,y1]=points[j]
+          const dx=x1-x,dy=y1-y
+          if(Math.max(x,x1)<=left||Math.min(x,x1)>=right)continue
+          const lo=dx?clamp((left-x)/dx,0,1):0,hi=dx?clamp((right-x)/dx,0,1):1
+          c.save();c.lineCap='butt'
+          line(c,x+lo*dx,y+lo*dy,x+hi*dx,y+hi*dy,fast?'#069553':'#df4237',7.5)
+          if(dx&&mid>=Math.min(x,x1)&&mid<Math.max(x,x1)){
+            c.translate(mid,y+dy*(mid-x)/dx);c.rotate(Math.atan(dy/dx))
+            for(const h of [-3,2]){
+              if(fast)path(c,[h-1,-2.4,h+1.5,0,h-1,2.4],null,'#e3ffbf',1.8,false)
+              else line(c,h+1,-3,h-1,3,'#ffedc9',2)
+            }
+          }
+          c.restore()
+        }
+      }
+    }
     const grade=Math.abs(v-b)<12?'两岸接近等高':v>b?'右岸更低':'右岸更高'
     board.setAttribute('aria-label','一笔画路，'+s.title+'。'+grade+'。'+info+'。'+
       (s.piers?.length?'中间有'+s.piers.length+'根岩柱。':'')+
       (s.saws?.length?'有'+s.saws.length+'枚锯片。':'')+
-      '收集'+markers.length+'枚金币，保留'+target+'%墨水可获三星。')
+      '数字键一到八切换对应路段的加速、减速和普通路面。终点限速'+limitKph+'公里每小时。收集'+markers.length+'枚金币，保留'+target+'%墨水可获三星。')
     let ride=null,f=atRest(s),slow=!!old?.slow,guide=false,ageFx=0,marks=old?.marks||null
     let previous=old?.points||[],nextHum=0,nextSkid=0,nextHit=0,started=false,fail=null,hiddenGuide=false
     scene(api,s,mood,seed)
@@ -776,7 +839,7 @@ const InkRally=(()=>{
     function launch(pts){
       previous=pts
       guide=false;marks=null;ageFx=0
-      ride=makeRide(s,pts);f=ride.frame()
+      ride=makeRide(s,pts,strips);f=ride.frame()
       board.style.setProperty('--pointer','default')
       announce('已发车。')
       api.speedTo(slow?.52:1)
@@ -824,6 +887,7 @@ const InkRally=(()=>{
         if(code==='KeyE')api.retry()
         return
       }
+      if(/^(Digit|Numpad)[1-8]$/.test(code)&&pen.mode!=='free'){cycle(+code.slice(-1)-1);return}
       if(code.startsWith('Arrow'))board.focus({preventScroll:true})
       pen.key(code)
       if(code==='Space'||code==='Backspace'||code==='KeyZ'){
@@ -833,8 +897,12 @@ const InkRally=(()=>{
     }
     function step(dt){
       if(!ride)return
-      const oldMask=f.mask
+      const oldMask=f.mask,was=f.strip
       ride.update(dt);f=ride.frame()
+      if(f.strip!=='.'&&was!==f.strip){
+        api.sfx(f.strip==='+'?'motor':'draw',f.strip==='+'?1.92:.78,.74)
+        api.notice(f.x,f.y-52,stripName(f.strip),f.strip==='+'?'#a2ff96':'#ffb58b',18)
+      }
       if(!started&&f.age>.23){started=true;api.sfx('motor',1.1,.87)}
       if(f.age>nextHum&&started){
         api.sfx('motor',.64+clamp(f.speed/157,0,1),Math.abs(f.speed)>30?.55:.28)
@@ -880,6 +948,8 @@ const InkRally=(()=>{
         fail=failureReason(f,previous,s);marks=fail[2].slice(0,2)
         if(f.failure==='water'){
           api.sfx('boom',1.54,.58);api.burst(f.x,water,['#e8faff','#48bdf7','#caefff'],35,1.44)
+        }else if(f.failure==='overshoot'){
+          api.sfx('crack');api.burst(419,v-14,['#fffbb3','#f56c30','#fb3e2a'],28,.95)
         }else if(f.cut){
           api.sfx('crack');api.burst(...(f.split||f.cut),['#ff672a','#fff28b','#ffca29'],28,.95)
         }else api.sfx('thud')
@@ -900,12 +970,29 @@ const InkRally=(()=>{
         const w=Math.max(130,label.length*19+40)
         rect(c,216-w/2,145,w,39,19,'#fffef3e8','#fff',1.5)
         txt(c,label,216,164,18,'#24384a')
-      }else if(!toastVisible&&!f.failure)instruments(c,f)
+      }else if(!toastVisible&&!f.failure)instruments(c,f,limitKph)
+      if(!ride){
+        rect(c,14,602,404,107,18,'#112c44f2','#edf9ffa3',1.3)
+        txt(c,'点路段切换',30,623,16,'#fff',null,'left')
+        txt(c,'加速',126,623,15,'#84faa9',null,'left')
+        txt(c,'减速',167,623,15,'#ff9885',null,'left')
+        txt(c,'普通',208,623,15,'#d0e4ee',null,'left')
+        txt(c,'终点 ≤ '+limitKph+' km/h',404,623,14,'#ffdc7b',null,'right',139)
+        for(let i=0;i<8;i++){
+          const x=24+i*48,kind=strips[i],fast=kind==='+',brake=kind==='-'
+          rect(c,x,641,44,51,9,fast?'#08754b':brake?'#b23933':'#35516c',
+            pressed===i?'#fff':fast?'#83f8ac':brake?'#ffb89c':'#7496ad',pressed===i?2.7:1.1)
+          txt(c,i+1,x+22,654,13,fast?'#b0ffd2':brake?'#ffdbaa':'#d5e8f4')
+          if(kind==='.')line(c,x+14,676,x+30,676,'#96b3ca',3)
+          else txt(c,fast?'加速':'减速',x+22,675,14,'#fff')
+        }
+        return
+      }
       const slip=f.wheels.find(w=>w.surface&&w.load>38&&w.slip>.38)
-      const caption=ride?(f.won?'抵达终点！':fail?fail[0]:f.airtime>.11?'小车腾空了！':
-        slip?.surface==='ice'?'冰上打滑 · 墨线铺长些':slip?'轮胎打滑 · 坡度放缓些':slow?'慢放中 · 随时改线':'试车中 · 随时改线'):
-        pen.mode==='edit'?'按「发车」试试这条路':pen.mode==='free'?'两端搭稳，松手发车':
-        first?'也可以逐点连接两岸':'拖动画路，松手发车'
+      const caption=f.won?'抵达终点！':fail?fail[0]:f.runaway?'来不及刹车！':f.stall>.15?'动力不足 · 车停了':
+        f.speed*3.6/ppm>limitKph?'超速 · 进终点前要减速':f.strip==='+'?'正在加速':f.strip==='-'?'减速带制动中':
+        f.airtime>.11?'小车腾空了！':slip?.surface==='ice'?'冰上打滑 · 墨线铺长些':slip?'轮胎打滑 · 坡度放缓些':
+        slow?'慢放中 · 随时改线':'试车中 · 随时改线'
       txt(c,caption,216,631,17.5,'#fff','#122c41')
       rect(c,34,656,364,46,22,'#112d42e6','#fff8',1.35)
       const goals=[[54,'过桥',f.won],[145,'集齐金币',f.coin],[266,'余墨 ≥ '+target+'%',pen.used<=par+.0001]]
@@ -926,6 +1013,8 @@ const InkRally=(()=>{
       const blades=hazards(s,f.age)
       for(const q of blades)blade(c,q,t)
       flag(c,v,t)
+      dot(c,393,v+46,18,'#fff','#cc372e',4)
+      txt(c,limitKph,393,v+45,18,'#1f2f40')
       if(f.fragments){
         for(const piece of f.fragments){
           Ink.paint(c,piece,radius,true)
@@ -933,7 +1022,15 @@ const InkRally=(()=>{
         }
       }else if(ride)Ink.paint(c,f.road,radius,true,f.failure==='cut')
       else{
-        if(guide||first&&!hiddenGuide&&pen.mode!=='edit')Ink.guide(c,s.sample,t,api.reduced,pen.mode==='idle')
+        if(guide||first&&!hiddenGuide&&pen.mode!=='edit'){
+          Ink.guide(c,s.sample,t,api.reduced,pen.mode==='idle')
+          if(!pen.pts.length){
+            c.save()
+            c.globalAlpha=.58
+            paintStrips(c,s.sample)
+            c.restore()
+          }
+        }
         else if(pen.mode==='idle'){
           for(const [x,y] of [[a-12,b-9],[u+12,v-9]]){
             dot(c,x,y,8.8+Math.sin(4*t)*1.4,'#fff8','#fffef3',1.6)
@@ -941,6 +1038,7 @@ const InkRally=(()=>{
           }
         }
       }
+      if(ride)paintStrips(c,f.road)
       for(let i=0;i<markers.length;i++)if(!(f.mask&1<<i)){
         const [x,y]=markers[i]
         token(c,x,y+Math.sin(t*3+i)*2.3,t+i)
@@ -951,9 +1049,11 @@ const InkRally=(()=>{
         c.translate(0,ageFx*96)
       }
       if(!ride)oval(c,f.x,f.y+21,39,3,'#16222f47')
+      if(f.failure==='overshoot'&&!api.reduced)c.translate(ageFx*Math.max(125,f.speed),ageFx*ageFx*360)
       vehicle(c,f,t,mood,api.reduced)
       c.restore()
       pen.draw(c,radius,true)
+      if(!ride)paintStrips(c,pen.pts)
       if(marks&&(ride||pen.mode==='edit'&&time<3.6))marker(c,...marks,t)
       if(f.failure==='water'){
         for(let i=0;i<3;i++){
@@ -963,17 +1063,26 @@ const InkRally=(()=>{
       }
       hud(c,t)
     }
-    return {actions,step,draw,active:isRunning,key,down:pen.down,move:pen.move,cancel:pen.cancel,
-      up(x,y){pen.up(x,y);marks=null},
+    const stripAt=(x,y)=>x>=22&&x<406&&y>=635&&y<705?Math.floor((x-22)/48):-1
+    return {actions,step,draw,active:isRunning,key,
+      down(x,y){pressed=ride?-1:stripAt(x,y);if(pressed<0)pen.down(x,y)},
+      move(x,y){if(pressed<0)pen.move(x,y)},
+      cancel(){pressed=-1;pen.cancel()},
+      up(x,y){
+        if(pressed>=0){
+          if(!ride&&stripAt(x,y)===pressed)cycle(pressed)
+          pressed=-1
+        }else{pen.up(x,y);marks=null}
+      },
       after(dt){ageFx+=dt;if(f.split){ride.fall(dt);f=ride.frame()}},hint:showHint,retryLabel:'修改这条路',recoverText:'重新画',recover:api.reset,
-      snapshot(){return {points:pen.pts,marks,slow}},
+      snapshot(){return {points:pen.pts,marks,slow,strips:strips.join('')}},
       destroy(){status.remove()},
-      get state(){return {frame:f,mode:pen.mode,points:pen.pts,used:pen.used,hint:guide,slow}}
+      get state(){return {frame:f,mode:pen.mode,strips:strips.join(''),points:pen.pts,used:pen.used,hint:guide,slow}}
     }
   }
   return {create,endless}
 })()
 Game.start({
   title:'小车飞越记',levels:RoadLevels,endless:InkRally.endless,create:InkRally.create,
-  help:'画一条路接到右岸，松手后小车自动出发。墨线会下落、打滑，锯片会切断它。\n仪表条显示前后轮受力。橙色代表打滑。\n也可逐点连接，拖圆点修路。过桥、收齐金币、保留目标墨水各得一星。\n方向键移笔，按住 Shift 微调。空格落点，Z 撤回，回车发车。H 提示，M 慢放，E 改线。'
+  help:'画一条路接到右岸，松手后小车自动出发。墨线会下落、打滑，锯片会切断它。\n发车前点下方 1–8 段或按数字键，循环切换加速、减速、普通。绿带加速，红带制动。终点超速会冲出赛道，连续制动会停车。慢放不影响车速。\n也可逐点连接，拖圆点修路。过桥、收齐金币、保留目标墨水各得一星。\n方向键移笔，按住 Shift 微调。空格落点，Z 撤回，回车发车。H 提示，M 慢放，E 改线。'
 })

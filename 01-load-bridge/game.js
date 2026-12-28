@@ -54,6 +54,7 @@
   #siteLine button,#crown button{pointer-events:auto;font-size:15px;min-height:39px;background:linear-gradient(#284e65f7,#122d4bef);border:1.5px solid #d8f5ffdb;border-radius:14px;color:white;box-shadow:0 3px 0 #06243e66;padding-inline:14px;gap:6px}
   #siteLine button svg{width:20px;height:20px}
   #siteLine [data-site],#siteLine [data-build]{background:linear-gradient(#0d877f,#05555d);border-color:#bdfff2}
+  #siteLine [data-design]{background:linear-gradient(#fff299,#ffc64e);border-color:#fff8bc;color:#603503}
   #crown{inset:581px 17px auto;padding:3px 6px 4px;align-items:center;gap:3px;background:#0c2c46eb;border:1px solid #daf7ffb8;border-radius:16px;color:white}
   #crown span{font-size:15px;padding:0 5px}
   #crown button{min-width:0;flex:1;min-height:39px;background:#d0e9ff18;border-color:transparent;box-shadow:none;border-radius:10px;font:800 16px system-ui;padding:0}
@@ -222,7 +223,8 @@
      navButton('back','levels','回到关卡',api.back)
      navButton('site','edit','地形与车队',settings)
    }else{
-     if(index!==Workshop.lesson)navButton('lesson','draw','拱桥教学',api.lesson)
+     if(l.design)navButton('design','draw','设计课',()=>trials.design(api))
+     else if(index!==Workshop.lesson)navButton('lesson','draw','拱桥教学',api.lesson)
      navButton('build','edit','自由造桥',api.build)
    }
    navButton('trials','', '记录',()=>trials.show(api))

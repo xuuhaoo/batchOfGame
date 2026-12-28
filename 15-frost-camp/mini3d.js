@@ -5,7 +5,7 @@ const FrostView = (() => {
   const {PI,tau,clamp,mix,rng,oval,rect,rad,grad,line,dot,path}=Art
   const D=.68, V=Math.sqrt(1-D*D), T=typeof THREE==='undefined'?null:THREE
   const W=432,H=800, X=216
-  
+
   const snowTop=0xf5fdff, snowBlue=0xb7d7f0, iron=0x404769, brass=0xe59130
   const palettes={
     sun:  ['#97c7ed','#dfedff','#e5f4ff','#aedcf6',0xffffff,0xffefde,0x7397ce],
@@ -137,6 +137,94 @@ const FrostView = (() => {
     c.fillRect(-1,-1,2,2);c.restore()
   }
 
+  // 图片按场景首用加载。仅在二维画布合成，直接双击 file:// 时也无需
+  // 跨域读像素或给 WebGL 上传外部图片。纹理丢失时仍能按图标操作。
+  const sheets = new Map()
+  function art(name){
+    if(!sheets.has(name)){
+      const template=document.getElementById('art-'+name)
+      if(!template?.content)return null
+      const image=document.importNode(template.content.firstElementChild,true)
+      sheets.set(name,image)
+    }
+    const image=sheets.get(name)
+    return image.complete&&image.naturalWidth?image:null
+  }
+  function stamp(c,sheet,i,x,y,w,h=w){
+    const image=art(sheet)
+    if(!image)return false
+    const u=image.naturalWidth/4,v=image.naturalHeight/(sheet==='camp'?3:4)
+    const a=i%4,b=Math.floor(i/4)
+    // Keep neighbouring sprites out of downscaled tiles, including the tops
+    // of the chimneys at the row boundary.
+    const inset=sheet==='town'?2:3
+    c.drawImage(image,a*u+inset,b*v+inset,u-2*inset,v-2*inset,x-w*.5,y-h*.5,w,h)
+    return true
+  }
+  function text(c,str,x,y,sz=15,col='#f9e8c6',outline=null,align='center',max=425,weight=700){
+    c.font=weight+' '+sz+'px "Songti SC", "Times New Roman", "Noto Serif CJK SC", "SimSun", serif'
+    c.textAlign=align;c.textBaseline='middle'
+    if(outline){c.strokeStyle=outline;c.lineWidth=2.6;c.strokeText(str,x,y+1,max)}
+    c.fillStyle=col;c.fillText(str,x,y+1,max)
+  }
+  function frame(c,x,y,w,h,background='#22231ff3',border='#b49259'){
+    const l=x-w/2,r=x+w/2,a=y-h/2,b=y+h/2
+    rect(c,l-1,a-1,w+2,h+3,0,'#17130ee6')
+    rect(c,l,a,w,h,0,background,border,1)
+    if(h>=30){
+      line(c,l+2,a+2,r-2,a+2,'#fff7cd38',1)
+      line(c,l+2,b-2,r-2,b-2,'#120d09aa',1)
+      for(const px of [l+4,r-4])for(const py of [a+4,b-4]){
+        dot(c,px,py,1.15,'#c49c5d','#24190e',.6)
+        dot(c,px-.25,py-.4,.45,'#fff3c5')
+      }
+    }
+  }
+  // Noninteractive ice shelves wrap a continuous traversable bridge deck.
+  // The open channel and deck widths are shared with FrostMap's pathfinder.
+  function waterway(c,left,right,y,bridges,half,seed=501){
+    const random=rng(seed)
+    const sample=(x,side,r)=>y+side*(r+2.8*Math.sin(x/26+side)+1.3*Math.cos(x/9))
+    function bank(radius,color){
+      c.beginPath()
+      for(let x=left;x<=right+8;x+=8)c.lineTo(x,sample(x,-1,radius)-random()*2)
+      for(let x=right+8;x>=left;x-=8)c.lineTo(x,sample(x,1,radius)+random()*2)
+      c.closePath();c.fillStyle=color;c.fill()
+    }
+    bank(22,'#5b6773aa')
+    bank(20,'#eff1eb')
+    bank(17,'#8eaeb8')
+    bank(14,grad(c,y-17,y+17,'#183543','#264c58','#426776','#68919b'))
+    for(let k=0;k<(right-left)*.67;k++){
+      const x=left+random()*(right-left),u=y+random()*19-9
+      line(c,x,u,x+3+random()*18,u-.8+random()*1.6,random()>.3?'#b4d7dd41':'#0e24386e',.4+random())
+    }
+    for(let x=left;x<right;x+=4+random()*9)for(const d of [-1,1]){
+      const v=sample(x,d,15),r=3+random()*8
+      path(c,[x-r,v+d,x,v-4*d,x+.7*r,v-2*d,x+r,v+2*d,x+r*.4,v+4*d,x-r*.8,v+4*d],
+        random()>.24?'#c8d9dd':'#eef1eb','#607d895e',.7)
+      line(c,x-r*.54,v,x+r*.36,v-d,'#f5f7ed',1.3)
+      if(random()<.4)oval(c,x,v+10*d,random()*5+1,2,'#82888a','#d8e2e3',1.2)
+    }
+    for(const x of bridges){
+      c.save();c.translate(x,y)
+      rect(c,-half-2,-29,2*half+8,62,0,'#13161765')
+      for(let j=-6;j<=6;j++){
+        const r=half+random()*2
+        rect(c,-r,j*4.55-2,r*2,4.5,0,j%3?'#82634b':'#6b4c33','#413124',.84)
+        line(c,-r+3,j*4.55-1,r-3,j*4.55-1,'#c1a581',.72)
+      }
+      for(const d of [-1,1]){
+        const u=d*half
+        line(c,u,-28,u,28,'#39291c',3.2);line(c,u,-32,u,24,'#b39b78',1.3)
+        for(let j=-27;j<=27;j+=18){
+          line(c,u,j,u,j-9,'#4b3522',3.6);dot(c,u,j-9,2.6,'#efeae1','#493729',.63)
+        }
+      }
+      c.restore()
+    }
+  }
+
   const initialBounds={left:13,right:419,top:178,bottom:678}
   const stageBounds=s=>s.spec.bounds||initialBounds
   const eye=s=>s.camera||{x:X,y:H*.5,zoom:1}
@@ -145,20 +233,21 @@ const FrostView = (() => {
   const actors=s=>[...new Set([...(s.crew||[]),...s.guests,s.hero])]
   function extent(s) {
     const {left,right,top,bottom}=stageBounds(s)
-    const zoom=Math.min(1,390/(right-left+20),426/(bottom-top+30))
-    // Allow both a full map and the camera following a walker all the way
-    // to the perimeter. Cap the texture budget independently of map size.
+    const zoom=Math.min(.60,390/(right-left+20),426/(bottom-top+30))
+    // 全图居中，跟随镜头还会移向边缘地块。两种取景共用同一张限尺寸的地表。
+    const follow=eye(s).zoom
     const cx=(left+right)/2,cy=(top+bottom)/2-4/zoom
-    const w=Math.ceil(232/zoom)+24,h=Math.ceil(425/zoom)+20
+    const w=Math.ceil(Math.max(232/zoom,(right-left)/2+X/follow))+24
+    const h=Math.ceil(Math.max(425/zoom,(bottom-top)/2+H*.5/follow))+20
     return {left:Math.floor(cx-w),top:Math.floor(cy-h),width:w*2,height:h*2,
       density:Math.min(2,1152/Math.max(w,h))}
   }
   function landmark(s,random) {
-    const trees=[],stones=[],fences=[],banks=[]
+    const trees=[],stones=[],fences=[]
     const b=stageBounds(s),area=extent(s)
     const {left,right,top,bottom}=b
     const w=right-left,h=bottom-top
-    const grow=(x,y,k)=>trees.push({x,y,k,angle:random()*tau,id:Math.floor(random()*3)})
+    const grow=(x,y,k)=>!(y>548&&y<655)&&trees.push({x,y,k,angle:random()*tau,id:Math.floor(random()*3)})
     const across=Math.min(72,Math.ceil(w/42)+2)
     for(let i=0;i<across;i++){
       const x=left-30+(w+55)*(i+random()*.3)/across
@@ -177,7 +266,6 @@ const FrostView = (() => {
         if(random()<.61)grow(x+edge*(69+random()*31),y+11,.8+random()*.85)
         const r=4+random()*7
         stones.push([x+edge*(r*.71+4),y+random()*21,r,random()])
-        if(i%2===0)banks.push([x+edge*7,y+22,9+random()*10,i%6===0])
       }
     }
     const runs=Math.min(12,Math.max(2,Math.round(w/216)))
@@ -189,7 +277,8 @@ const FrostView = (() => {
         fences.push({x,y:y+random()*5,angle,n,lamp:j%2?n:0})
       }
     }
-    return {trees,stones,fences,banks,area}
+    trees.sort((a,b)=>a.y-b.y)
+    return {trees,stones,fences,area}
   }
 
   function iceSheet(c,x,y,w,h,random,night) {
@@ -225,14 +314,6 @@ const FrostView = (() => {
     }
   }
 
-  function construction(c,x,y) {
-    c.save();c.translate(x,y)
-    rect(c,-42,-26,84,52,11,'#3477aad6')
-    c.setLineDash([8,5])
-    rect(c,-41,-25,82,50,10,null,'#fff',2.8)
-    c.restore()
-  }
-
   function backdrop(s,land) {
     const area=land.area
     const {left,top,width,height,density}=area
@@ -247,6 +328,64 @@ const FrostView = (() => {
         const x=left+random()*width,y=top+random()*height,w=random()*37
         oval(c,x,y,w,w*.19,random()>.3?'#fffffe2b':'#6296c113')
       }
+      const night=s.spec.sky==='night'||s.spec.sky==='dusk'
+      // 林线外的山脊随地表一次烘焙，不在可行走区域内增加遮挡物。
+      const b=stageBounds(s)
+      const ridge=night?['#1f4279','#436aa9','#94c9ff']:['#6796c5','#aacdec','#f6ffff']
+      for(const edge of [-1,1]){
+        c.save()
+        c.translate(edge<0?b.left:b.right,0);c.scale(edge,1)
+        const shade=c.createLinearGradient(0,0,245,0)
+        shade.addColorStop(0,ridge[0]+'00');shade.addColorStop(1,ridge[0])
+        c.fillStyle=shade;c.fillRect(0,top,width,height)
+        for(let y=top-150;y<top+height+150;y+=122){
+          const x=120+random()*72,z=y+random()*66,r=x-26-random()*38
+          c.fillStyle=rad(c,x,z,r,ridge[2],ridge[1],ridge[0]+'00')
+          c.fillRect(x-r,z-r,2*r,2*r)
+        }
+        c.restore()
+      }
+      // 压雪小径连到近处林场。木栈道只通往已经开放的建筑地块，
+      // 冰面和炉边会随温度变化的雪沿仍在道路上方。
+      c.save()
+      c.translate(s.fire.x,s.fire.y)
+      c.scale(1,D)
+      for(const n of s.trees){
+        const dx=n.x-s.fire.x,dz=(n.y-s.fire.y)/D
+        const length=Math.hypot(dx,dz)
+        if(length>305)continue
+        c.save();c.rotate(Math.atan2(dz,dx))
+        c.beginPath();c.moveTo(60,0)
+        c.quadraticCurveTo(length*.7,Math.sign(dx*dz)*27,length,0)
+        for(const [w,col] of [[34,'#f0fbff44'],[27,'#38639b53'],[21,night?'#91b4ec7d':'#bcdcf198']]){
+          c.strokeStyle=col;c.lineWidth=w;c.stroke()
+        }
+        c.restore()
+      }
+      dot(c,0,0,116,null,'#f2fdff44',34)
+      dot(c,0,0,116,null,'#38598e54',26)
+      dot(c,0,0,116,null,night?'#94b9ed80':'#bdddf18a',21)
+      for(const n of s.sites){
+        const dx=n.x-s.fire.x,dz=(n.y-s.fire.y)/D
+        const length=Math.hypot(dx,dz)
+        c.save();c.rotate(Math.atan2(dz,dx))
+        line(c,62,2,length,2,'#34598d75',45)
+        line(c,62,0,length,0,night?'#4c3c52':'#885237',35)
+        for(let i=62;i<length;i+=14){
+          rect(c,i,-16,12.7,32,2,night?'#ac785a':'#d69a62')
+          line(c,i+1,-13,i+1,13,night?'#efb677':'#ffd28f',1.7)
+        }
+        c.restore()
+        c.save();c.translate(dx,dz)
+        c.rotate(n.x>X?.33:-.33)
+        rect(c,-52,-43,104,92,15,night?'#344e7e':'#6c91b2')
+        rect(c,-49,-46,98,90,12,night?'#89aeda':'#e6f6ff')
+        rect(c,-45,-42,90,82,10,night?'#815968':'#ad714c')
+        c.fillStyle=rad(c,0,23,85,night?'#ffbf61bd':'#ffdd8480','#ff913900')
+        c.fillRect(-85,-62,170,170)
+        c.restore()
+      }
+      c.restore()
       for(const [x,y,w,h] of s.spec.ice||[])iceSheet(c,x,y,w,h,random,s.spec.sky==='night')
       for(const n of land.trees)darken(c,n.x+n.k*18,n.y+7,n.k*45,n.k*24)
       for(const f of land.fences){
@@ -278,130 +417,39 @@ const FrostView = (() => {
         dot(c,0,0,53,'#81543978')
         c.restore()
       }
-      const count=Math.min(780,Math.ceil(width*height/13400))
-      for(let i=0;i<count;i++) {
+      const {north,south,half}=FrostMap.river
+      waterway(c,left,left+width,(north+south)/2,FrostMap.bridges(b),half)
+      for(let i=0;i<width*height/620;i++){
         const x=left+random()*width,y=top+random()*height
-        line(c,x-2.3,y,x+2.3,y,'#fff',1.2)
-        line(c,x,y-3,x,y+3,'#fff',1.2)
+        line(c,x-1.4,y,x+1.4,y,random()>.45?'#4e637226':'#fff8',.72)
       }
     },width,height,density)
   }
 
-  // 用圆滑的收放轮廓做覆雪松枝。外缘下垂，针叶与雪帽各有自己的厚度。
-  function whorl(tips,cap,top,compact) {
-    return geometryFor(['whorl',tips,cap,top,compact].join('-'),()=>{
-      const rings=cap?
-        [[.001,-.58],[.61,-.52],[.9,-.39],[1,-.12],[.94,.23],[.76,.47],[.48,.75],[.21,.95],[.001,1]]:
-        [[.001,-.63],[.55,-.5],[.92,-.42],[1,-.2],[.89,.23],[.6,.57],[.001,.95]]
-      const profile=compact?rings.filter((v,i)=>![1,4].includes(i)):rings
-      const points=[],index=[], n=tips*(compact?5:7)
-      for(let j=0;j<profile.length;j++) {
-        const [w,h]=profile[j]
-        for(let i=0;i<n;i++) {
-          const a=i*tau/n, tip=Math.cos(a*tips+.19*Math.sin(3*a))
-          const side=w**1.4
-          const r=w*(1+(cap?.09:.132)*tip*side+.055*Math.sin(3*a+.3)+.06*Math.sin(a))
-          const y=h-(.225*tip+.11*Math.cos(3*a+.33)+.16)*side
-          points.push(r*Math.sin(a)+h*h*(top?.13:.03),y,r*Math.cos(a))
-          if(j) {
-            const u=(j-1)*n+i,v=(j-1)*n+((i+1)%n)
-            index.push(u,v,v+n,u,v+n,u+n)
-          }
-        }
-      }
-      const geom=new T.BufferGeometry()
-      geom.setAttribute('position',new T.Float32BufferAttribute(points,3))
-      geom.setIndex(index)
-      geom.computeVertexNormals()
-      return geom
-    })
-  }
-
-  function treeShape(id,compact=false) {
-    const g=new T.Group(), leaf=[0x136f62,0x0b635c,0x16696b][id]
-    const colors=[0xeffbff,0xd7f3ff,0xe7f8ff]
-    const layers=compact?[[26,30,14,0,6],[45,24,13,.54,5],[61,18,11,.14,5],[77,12,10,.8,4]]:
-      [[44,29,13,0,6],[61,24,12,.54,5],[75,17,10,.14,5],[88,12,9,.8,4]]
+  // 近景的雪松由一圈圈下垂的松枝构成。同一棵树的枝条和积雪合批绘制。
+  function treeShape() {
+    const g=new T.Group(),random=rng(421)
     batch(g,()=>{
-      cylinder(0,22,0,5.7,8.4,45,0x824025,10)
-      if(!compact)for(let i=0;i<8;i++){
-        const a=tau*i/8
-        cylinder(Math.sin(a)*6.6,16,Math.cos(a)*6.6,.7,1.8,29,0xb45d2c,7)
-      }
-      cylinder(0,5,0,7.9,9.8,6,0xa65a2a,8)
-      for(let j=0;j<layers.length;j++) {
-        const [y,r,h,theta,tips]=layers[j],a=theta+id*.81
-        const top=j===3
-        const k=id===1?1.05:id===2?.92:1
-        const offset=(j-1)*.9
-        append(whorl(tips,false,top,compact),offset,y,0,r*k,h,r*k,leaf,0,a)
-        append(whorl(tips,true,top,compact),offset,y+(top?7:7.5),0,r*.9*k,h*(top?1.68:.96),r*.92*k,colors[id],0,a)
-        if(!compact) {
-          for(let i=0;i<tips;i++) {
-            const ang=i*tau/tips+a
-            const edge=.85+.04*Math.sin(i*32+j*5)
-            const x=offset+Math.sin(ang)*r*edge,z=Math.cos(ang)*r*edge
-            orb(x,y+2,z,r*.33,h*.5,r*.31,colors[id],.23,ang,0,9)
+      cylinder(0,50,0,.8,4.5,100,0x423322,7)
+      for(let i=0;i<12;i++){
+        const n=12-Math.floor(i/2),r=32-2.2*i
+        for(let j=0;j<n;j++){
+          const a=j*tau/n+i*1.72+random()*.26,h=28+i*6.45+random()*3
+          const l=r*(.88+.27*random()),w=l*(.18+.14*random())
+          const dx=Math.sin(a),dz=Math.cos(a)
+          const green=[0x182620,0x233529,0x263c35][(i+j)%3]
+          rock(dx*l*.47,h,dz*l*.47,w,2+l*.066,l*.63,green,.43,a)
+          rock(dx*l*.51,h+2.8,dz*l*.51,w*.88,1.6+l*.04,l*.49,random()>.5?0xc6d1d3:0xa6b7be,.47,a)
+          for(const d of [-1,1]){
+            const x=dx*l*.75+dz*d*w*.64,z=dz*l*.75-dx*d*w*.64
+            rock(x,h-3,z,w*.46,1.64,l*.33,green,.61,a+d*.31)
+            if(random()>.26)rock(x,h-1,z,w*.36,1.3,l*.27,0xadbcc3,.54,a+d*.31)
           }
         }
       }
+      cylinder(0,102,0,.3,4.5,14,0xcbd5d7,7)
     })
     return g
-  }
-
-  function forest(world,land) {
-    // 远景用相同造型的低面数模型，按树型合并为三次绘制。
-    const m=new T.Object3D()
-    for(let id=0;id<3;id++){
-      const source=treeShape(id,true).children[0]
-      const trees=land.trees.filter(t=>t.id===id)
-      const inst=put(world,new T.InstancedMesh(source.geometry,source.material,trees.length))
-      inst.userData.local=true
-      for(const [i,t] of trees.entries()){
-        m.position.set(t.x,0,t.y/D)
-        m.rotation.y=t.angle
-        m.scale.set(t.k,t.k*(1.02+.1*Math.cos(t.angle)),t.k)
-        m.updateMatrix()
-        inst.setMatrixAt(i,m.matrix)
-      }
-    }
-  }
-
-  function drifts(world,land,s) {
-    const random=rng(9372+s.level)
-    batch(world,()=>{
-      function drift(x,z,r,berry) {
-        const shoulder=.95+random()*.31
-        orb(x,.6,z,r*1.2,r*.37,r*.86,snowBlue,0,shoulder,0,9)
-        orb(x-.7,2,z-.8,r*1.1,r*.56,r*.8,snowTop,0,shoulder,0,10)
-        orb(x+r*.73,1,z+r*.52,r*.55,r*.39,r*.59,snowTop,0,.33,0,8)
-        if(berry){
-          for(let i=0;i<4;i++) {
-            const a=i*tau*.25+.5
-            orb(x+Math.cos(a)*6,6,z+Math.sin(a)*6,3,2.8,8,0x216653,-.34,PI/2-a,0,7)
-          }
-          for(let i=0;i<3;i++)orb(x+3*Math.sin(i*4),9+random()*3,z+3*Math.cos(i*4),2.4,2.4,2.4,0xe24221,0,0,0,7)
-        }
-      }
-      for(const f of land.fences) {
-        for(let i=0;i<=f.n;i++) {
-          const x=f.x+i*32
-          drift(x,f.y/D+i*32*f.angle,7+random()*11,random()<.15)
-        }
-      }
-      for(const n of s.trees){
-        const dx=n.x>216?1:-1
-        drift(n.x+dx*15,n.y/D-6,8+random()*6,false)
-        drift(n.x-dx*7,n.y/D,6,false)
-      }
-      for(const [x,y,r,berry] of land.banks)drift(x,y/D,r,berry)
-      for(const [x,y,w,h] of s.spec.ice||[]) {
-        for(let j=0;j<8;j++) {
-          const ang=j*tau/8+random()*.42
-          drift(x+w*Math.cos(ang),(y+h*Math.sin(ang))/D,5+random()*5,false)
-        }
-      }
-    })
   }
 
   function wood(x,y,z,length,r,angle=0) {
@@ -418,879 +466,98 @@ const FrostView = (() => {
     cylinder(x,y+19,z,2.7,3.5,38,0x744033,7)
     cylinder(x,y+35,z,5,5,3,iron)
     cylinder(x,y+41,z,4,5,11,glow(0xffca4e),6)
-    cylinder(x,y+49,z,1.4,7,6,0xb3442a,6)
-    orb(x,y+51,z,7.1,4.5,7.1,snowTop)
-  }
-
-  function fence(parent,land) {
-    batch(parent,()=>{
-      for(const [x,y,w,k] of land.stones){
-        rock(x,w*.35,y/D,w,w*.64,w*.8,k>.56?0x83aed8:0x6295c2,0,k)
-        if(k>.32)orb(x,w*.71,y/D-1,w*1.05,w*.49,w*.94,snowTop,0,k,0,8)
-      }
-      for(const f of land.fences) {
-        const z=f.y/D
-        for(let i=0;i<=f.n;i++) {
-          const x=f.x+32*i,zz=z+32*i*f.angle
-          cylinder(x,10,zz,3.5,4.7,21,0x875033,7)
-          orb(x,21,zz,5.6,4.4,5.6,snowTop,0,0,0,8)
-          if(i<f.n) {
-            for(const h of [7,15])beam(x,h,zz,x+32,h,zz+32*f.angle,2.6,0xa5683a)
-            orb(x+16,17.6,zz+16*f.angle,17,3.9,4.2,snowTop,0,-f.angle,0,10)
-          }
-        }
-        const k=f.lamp
-        lantern(f.x+k*32,1,z+k*32*f.angle)
-      }
-    })
-  }
-
-  function movingParts(world) {
-    const p=world.userData.camp
-    p.smoke=[]
-    // 软边水汽以正常透明度混合，避免互相遮挡的白色硬边。
-    const map=geometryFor('steam',()=>texture(Art.layer(c=>{
-      const random=rng(334)
-      for(let i=0;i<9;i++) {
-        const a=tau*i/9
-        const x=64+Math.sin(a)*(13+random()*8),y=64+Math.cos(a)*(15+random()*6)
-        const r=27+random()*15
-        c.fillStyle=rad(c,x,y,r,'#fffdf7d8','#f4fbffd1','#dcebff67','#cfebff00')
-        c.fillRect(x-r,y-r,2*r,2*r)
-      }
-    },128,128,1)))
-    return (g,x,y,z,k)=>{
-      const source={x,y,z,k,intensity:1}
-      for(let i=0;i<8;i++) {
-        const m=new T.SpriteMaterial({map,transparent:true,opacity:.38,depthWrite:false})
-        p.disposables.push(m)
-        const o=put(g,new T.Sprite(m))
-        p.smoke.push({o,i,source})
-      }
-      return source
+    cylinder(x,y+49,z,1.1,7,6,0x37271f,6)
+    cylinder(x,y+50,z,.9,6.4,5,0xb8c7c9,6)
+    for(let j=0;j<6;j++){
+      const a=tau*j/6
+      cylinder(x+Math.sin(a)*4.5,y+41,z+Math.cos(a)*4.5,.54,.64,12,0x261b17,5)
     }
   }
 
-  function building(world,place,type,smoke) {
-    const g=onGround(world,place.x,place.y)
-    const mill=type==='mill', beacon=type==='beacon'
-    const dial=group(g)
-    const baseColor=mill?0x6d98aa:0xbb4c2e
-    g.rotation.y=place.x>216?-.33:.33
-    if(type==='store') {
-      const stockpile=group(g)
-      batch(stockpile,()=>{
-        for(let i=1;i<4;i++)for(let j=0;j<4-i;j++)wood((j-1.5+i*.5)*12,13+10*i,0,45,5.8)
-      })
-      batch(g,()=>{
-        soft(0,4,0,66,8,40,0x89422b)
-        for(const d of [-1,1]){
-          soft(d*28,19,0,7,38,32,0xae6943)
-          orb(d*28,39,0,7,5.3,19,snowTop)
-        }
-        for(let j=0;j<4;j++)wood((j-1.5)*12,13,0,45,5.8)
-        box(0,52,-6,60,5,57,0xc33c2a)
-        soft(0,56,-6,63,7,58,snowTop)
-        orb(0,59,-6,28,5,29,snowTop)
-        lantern(30,1,24)
-      })
-      return {g,dial,type,stockpile}
-    }
-    if(beacon) {
-      batch(g,()=>{
-        cylinder(0,3,0,28,34,6,iron,8)
-        for(let i=0;i<4;i++) {
-          const a=i*PI/2+PI/4
-          const x=Math.sin(a),z=Math.cos(a)
-          beam(x*25,6,z*25,x*10,73,z*10,4,0x964733)
-          beam(x*22,15,z*22,-x*12,63,z*12,2.2,brass)
-        }
-        for(const h of [16,39,60]) cylinder(0,h,0,29-h*.23,29-h*.23,4,0xe0783a,8)
-        cylinder(0,72,0,22,16,9,iron,8)
-        cylinder(0,80,0,14,14,14,glow(0xffdf63),10)
-        cylinder(0,92,0,4,21,13,0xd5362a,8)
-        cylinder(0,94,0,4,19,11,snowTop,8)
-        cylinder(0,101,0,2,3,11,brass)
-      })
-      batch(dial,()=>{
-        box(0,80,0,7,17,34,brass)
-        box(0,80,0,34,17,7,brass)
-      })
-      halo(world,g,0,82,15,116,116,0xff8038,.74)
-      return {g,dial,type}
-    }
-    batch(g,()=>{
-      soft(0,5,0,75,10,61,0x766c74)
-      box(0,26,0,65,44,50,0x774132)
-      for(let i=0;i<5;i++) {
-        const a=i%2
-        const color=a?0xb35c37:0xd47b3b
-        box(0,11+i*8,0,69+2*a,7.2,53,color)
-        for(const d of [-1,1]) cylinder(d*30,11+i*8,0,4.2,4.2,56+2*a,0x90452a,8,PI/2)
-      }
-      for(const d of [-1,1]) {
-        const rz=-d*.59
-        soft(d*20,58,0,54,7,68,baseColor,0,0,rz)
-        soft(d*20,65,0,55,11,71,snowTop,0,0,rz)
-        orb(d*20,67,0,26,8,34,snowTop,0,0,rz,16)
-        for(const z of [-25,-13,1,14,26]){
-          orb(d*41,50,z,7.2,5.7+.9*Math.cos(z),9.1,snowTop,0,0,rz,11)
-          cylinder(d*45,42,z,2.4,.1,11+Math.cos(z)*6,0xc5e7fc,6)
-        }
-        for(let i=0;i<4;i++)orb(d*(6+10*i),75-i*6.3,31,10,5.5,7,snowTop,0,0,rz,11)
-        box(d*19,56,33,51,6,4,baseColor,0,0,rz)
-      }
-      for(let i=0;i<4;i++)box(0,44+i*6,0,64-i*15,7,53,i%2?0xd2823f:0xa65d37)
-      soft(0,76,0,14,12,69,snowTop)
-      orb(0,80,0,9,5,34,snowTop)
-      soft(-15,63,-14,14,38,13,0x954531)
-      soft(-15,83,-14,20,7,20,snowTop)
-      box(-15,87,-14,10,1,10,iron)
-      if(!mill){
-        soft(-11,18,28,18,31,4,0x643d38)
-        box(-11,20,30,13,24,2,0x994524)
-        soft(-10,25,32,10,10,2,glow(0xffce52))
-        orb(-6,14,33,1.7,1.7,1.7,0xffdb49)
-        soft(-11,4,37,24,6,15,0xaa5a34)
-        for(const i of [-1,1]) {
-          box(0,25,17*i,68,22,8,iron)
-          box(0,25,17*i,69,16,6,glow(0xffc249))
-        }
-      } else {
-        for(let i=0;i<3;i++)wood(-21+(i===1?12:6),i===2?17:8,35,26,6,PI/2)
-        soft(5,16,30,31,15,9,0x5d6279)
-      }
-      soft(14,26,29,22,21,4,0x693947)
-      box(14,26,32,17,16,1,glow(0xffc752))
-      box(14,26,33,2,18,2,0x93432a)
-      box(14,26,34,19,2,2,0x93432a)
-      box(14,16,33,24,3,5,snowTop)
-    })
-    if(mill){
-      dial.position.set(-12,29,34)
-      batch(dial,()=>{
-        cylinder(0,0,0,11,11,4,0xc6d9e1,14,PI/2)
-        for(let i=0;i<6;i++)box(0,0,0,28,4,3,0x91abb7,0,0,i*PI/6)
-        cylinder(0,0,3,4,4,3,brass,10,PI/2)
-      })
-    }
-    smoke(g,-15,87,-14,.65)
-    halo(world,g,14,25,38,41,41,0xff991e,.58)
-    return {g,dial,type}
-  }
-  // A short radial wave travels out from the assembled structure. Each
-  // upgrade produces one burst, including later visits to a finished camp.
-  function ceremony(world,parent,radius,initial) {
-    const hub=group(parent)
-    const geo=geometryFor('upgrade-wave',()=>new T.RingGeometry(.96,1,56))
-    const ringMat=mat(world,{color:0xffda56,transparent:true,depthWrite:false})
-    const wave=put(hub,new T.Mesh(geo,ringMat),0,1.05,0)
-    wave.rotation.x=-PI/2
-    const sparks=group(hub)
-    batch(sparks,()=>{
-      for(let i=0;i<20;i++){
-        const a=i*2.4,x=Math.sin(a)*radius,z=Math.cos(a)*radius
-        const y=10+Math.sin(a*3)*29
-        const c=glow(i%3?0xffc137:0xfffad6)
-        if(i%4){
-          box(x,y,z,2.6,6,2,c,-.23,a,.3)
-        }else{
-          box(x,y,z,2.1,15,1.9,c,-.35)
-          box(x,y,z,11,2.4,1.9,c)
-        }
-      }
-    })
-    let last=initial,start=-5
-    return (tier,t,reduced)=>{
-      if(tier>last&&!reduced)start=t
-      last=tier
-      const q=clamp((t-start)/.83,0,1)
-      hub.visible=q<1&&!reduced&&tier>0
-      if(!hub.visible)return 0
-      const spread=1-(1-q)**3
-      wave.scale.setScalar(radius*(.84+spread))
-      ringMat.opacity=.92*(1-q)**1.32
-      sparks.rotation.y=q*.5
-      sparks.position.y=43+143*q-115*q*q
-      sparks.scale.set(.66+spread*.73,.33+.8*Math.sin(q*PI),.66+spread*.73)
-      sparks.visible=q<.85
-      return Math.sin(q*PI)*Math.exp(-2.3*q)
-    }
-  }
-
-  function pennant(parent,x,y,z,color) {
-    const pole=group(parent,x,y,z),flag=group(pole,0,23,0)
-    batch(pole,()=>{
-      cylinder(0,12,0,1.4,2,30,brass,8)
-      orb(0,28,0,3,3,3,0xffdb78)
-    })
-    batch(flag,()=>{
-      soft(8,-4,0,17,14,1.8,color)
-      for(const d of [-1,1])box(19,-4+d*4,0,9,5,1.7,color,0,0,d*.31)
-      box(8,-4,1,6,6,.8,glow(0xfff2b3),0,0,PI/4)
-    })
-    return {pole,flag}
-  }
-
-  function cog(parent,x,y,z,r,color=brass) {
-    const axle=group(parent,x,y,z),wheel=group(axle)
-    axle.rotation.x=-.58
-    batch(wheel,()=>{
-      cylinder(0,0,-1,r*.91,r*.91,4,iron,18,PI/2)
-      ring(0,0,1,r*.73,r*.16,color)
-      for(let i=0;i<12;i++){
-        const a=i*PI/6
-        box(r*.9*Math.sin(a),r*.9*Math.cos(a),0,r*.25,r*.34,4,color,0,0,-a)
-        if(i%2)box(0,0,1.6,2,r*1.32,2.2,color,0,0,a)
-      }
-      cylinder(0,0,2,r*.34,r*.34,4,0xf5be56,10,PI/2)
-      cylinder(0,0,5,r*.18,r*.18,3,iron,6,PI/2)
-    })
-    return wheel
-  }
-
-  function sawmill(world,m,extra,master,smoke) {
-    const wheel=cog(extra,19,68,44,14.5,0xf09b23)
-    const wind=group(master,-4,103,14)
-    wind.rotation.x=-.6
-    const rotor=group(wind)
-    batch(extra,()=>{
-      // Cast-iron feed rails straddle the existing log cabin.
-      for(const d of [-1,1]){
-        box(d*29,22,30,4,39,5,0x386675)
-        box(d*19,52,36,52,5,3,0x25939e,0,0,-d*.58)
-        orb(d*31,30,33,2,2,2,brass)
-      }
-      box(11,64,27,32,9,5,0x284b70,0,0,-.48)
-      beam(17,58,27,19,68,44,3.4,iron,10)
-      cylinder(21,73,-8,8,9,26,0x407376)
-      for(const h of [78,85])cylinder(21,h,-8,10,10,4,brass)
-      cylinder(21,88,-8,7,7,3,iron)
-      beam(18,78,-7,8,82,-4,3.7,0xf89122)
-      box(-6,10,42,52,4,9,iron)
-      for(let i=-3;i<=3;i++)cylinder(i*7-6,13,42,3,3,9,0xb3cad2,8,PI/2)
-    })
-    const steam=smoke(extra,21,90,-8,.48)
-    batch(master,()=>{
-      cylinder(-4,86,8,6,8,37,0x95441c,10)
-      for(const d of [-1,1])beam(-4+d*21,71,9,-4+d*3,100,9,3.6,0xa95326)
-      for(const h of [85,98])cylinder(-4,h,8,8,8,3,0xffb333)
-    })
-    batch(rotor,()=>{
-      for(let i=0;i<4;i++){
-        const a=i*PI/2,x=Math.sin(a),y=Math.cos(a)
-        box(x*17,y*17,0,4.2,32,3,0x6b4227,0,0,-a)
-        soft(x*21-y*2.5,y*21+x*2.5,1,13,21,3.4,0x096b80,0,0,-a)
-        box(x*21-y*4,y*21+x*4,3,6,18,1,0x35bfd1,0,0,-a)
-        for(const h of [16,27])box(x*h-y*2.5,y*h+x*2.5,4,12.7,2.3,1.3,0xffcb53,0,0,-a)
-      }
-      cylinder(0,0,2,7,7,6,iron,16,PI/2)
-      cylinder(0,0,6,5.3,5.3,4,0xffc141,10,PI/2)
-      orb(0,0,8,3,3,3,0xf57822)
-    })
-    const feed=group(m.g,-10,19,44)
-    batch(feed,()=>wood(0,0,0,26,4.7,PI/2))
-    const dust=Array.from({length:8},(_,j)=>batch(group(m.g),()=>{
-      box(0,0,0,1.5,2.1,4.9,j%2?0xf79b2a:0xffdd90)
-    }))
-    const light=halo(world,m.g,-10,23,46,39,40,0xff7427,.52)
-    let angle=0,prev=0
-    return (s,t,work)=>{
-      const dt=clamp(t-prev,0,.12)
-      prev=t
-      angle+=dt*(1.45+(work?9:0)+(s.stock?.sled>0?1.55:0))
-      m.dial.rotation.z=angle
-      wheel.rotation.z=-angle*.76
-      rotor.rotation.z=-angle*.54-t*s.weather*.2
-      steam.intensity=work?1:.61
-      feed.visible=light.visible=work
-      feed.position.x=-12+Math.sin(7*t)*9
-      for(const [i,v] of dust.entries()){
-        v.visible=work&&!s.reduced
-        const q=(i/8+t*2.29)%1
-        v.position.set(-13-26*q,24+42*q-61*q*q,43+q*(11+8*Math.sin(i*4)))
-        v.rotation.set(q*12,i*.4,q*13)
-        v.scale.setScalar(1-q*.73)
-      }
-    }
-  }
-
-  function shelter(world,m,extra,master,smoke) {
-    // A dormer brings light to the loft. The copper soup boiler at the
-    // top has a separate stirrer, chimney and a hinged brass lid.
-    batch(extra,()=>{
-      soft(0,67,24,33,25,20,0xac4824)
-      for(const side of [-1,1]){
-        box(side*9,82,25,25,5,28,0xc32a2a,0,0,-side*.57)
-        soft(side*9,86,25,25,6,29,snowTop,0,0,-side*.57)
-        box(side*19,52,36,51,4,3.7,0xaa2d35,0,0,-side*.59)
-        lantern(side*33,0,24)
-        for(let i=0;i<4;i++){
-          const x=side*(9+i*8),y=61-Math.abs(x)*.55
-          orb(x,y,38,2.3,2.7,2.3,glow(i%2?0xffdc48:0xff5248))
-        }
-      }
-      soft(0,67,35,24,19,4,0x692e25)
-      soft(0,67,38,19,15,3,glow(0xffc053))
-      box(0,67,40,2.3,16,2,0xd4742f)
-      box(0,67,40,20,2.3,2,0xd4742f)
-      soft(0,57,39,24,3,4,snowTop)
-      beam(-14,9,39,-27,9,37,2.1,brass)
-    })
-    for(const d of [-1,1])halo(world,extra,33*d,40,28,51,52,0xff8337,.49)
-    halo(world,extra,0,67,41,49,53,0xff991b,.54)
-    const lid=group(master,15,95,-18)
-    const potSteam=smoke(master,15,100,-7,.53)
-    batch(master,()=>{
-      cylinder(15,76,-6,15,17,14,0x74432b,16)
-      cylinder(15,82,-6,16,16,6,0xe79a3d,16)
-      cylinder(15,89,-6,15,10,12,0xb73727,18)
-      cylinder(15,94,-6,16,17,4,0xffb226,18)
-      cylinder(15,96,-6,13,13,2,glow(0xff7825),18)
-      for(const d of [-1,1])ring(15+d*15,90,-6,5.5,1.8,brass)
-      for(const d of [-1,1]){
-        box(d*21,68,-10,43,3,33,0xad3126,0,0,-d*.6)
-        soft(d*35,64,-6,6,4,42,0xffb332,0,0,-d*.6)
-      }
-    })
-    batch(lid,()=>{
-      cylinder(0,0,12,9,16,6,0xba2b23,18)
-      orb(0,4,12,8,2.8,8,0xeb5525)
-      orb(0,8,12,3,3,3,0xffbb37)
-    })
-    const hearts=[]
-    for(let i=0;i<3;i++){
-      const v=group(m.g)
-      const icon=group(v)
-      icon.rotation.x=-.64
-      batch(icon,()=>{
-        for(const d of [-1,1])orb(d*2.45,1,0,3.65,3.8,2.4,glow(0xff4d62))
-        soft(0,-1.5,0,7.3,7.3,4,glow(0xff4d62),0,0,PI*.25)
-        orb(-3.4,2.5,2.2,1.2,.81,.6,glow(0xffbcc5))
-      })
-      hearts.push(v)
-    }
-    return (s,t,work)=>{
-      lid.rotation.x=work?-.93+Math.sin(8*t)*.17:-.12
-      const stocked=s.stock?.soup>0
-      potSteam.intensity=work?1.13:stocked?.65:0
-      for(const [i,v] of hearts.entries()){
-        const q=(t*(work?.9:.48)+i/3)%1
-        v.visible=(work||stocked&&i===0)&&!s.reduced
-        if(!v.visible)continue
-        v.position.set(18+Math.sin(i*43+q*4)*11,42+q*47,44+Math.cos(i)*6)
-        v.rotation.z=Math.sin(q*6.28)*.18
-        v.scale.setScalar(Math.sin(q*PI)**.48)
-      }
-    }
-  }
-
-  function depot(world,m,extra) {
-    const lift=group(extra,0,67,16)
-    const wheel=cog(extra,-17,79,20,11,brass)
-    batch(extra,()=>{
-      for(const d of [-1,1]){
-        cylinder(26*d,42,18,3,3.5,81,0x87482e,8)
-        soft(26*d,63,19,9,9,10,0x21748a)
-        cylinder(26*d,83,18,6,6,5,brass)
-        orb(26*d,87,18,7,4,7,snowTop)
-        beam(26*d,68,18,14*d,81,18,2.5,brass)
-      }
-      box(0,82,17,61,6,8,0x067b8b)
-      soft(0,86,17,62,6,9,snowTop)
-      for(let i=0;i<3;i++)wood(-8+i*8,64+(i%2)*8,-11,43,4.9,PI/2)
-    })
-    batch(lift,()=>{
-      wood(0,0,0,34,5.1,PI/2)
-      for(const d of [-1,1]){
-        cylinder(9*d,0,0,5.3,5.3,2.7,0x287f95,10,0,0,PI/2)
-        cylinder(d*9,8,0,.86,.86,18,0x77401e,6)
-      }
-    })
-    return (s,t,work)=>{
-      const hasWood=s.stock?.reserve??(s.stored?1:0)
-      m.stockpile.visible=hasWood>0||work
-      lift.position.y=work?69+5*Math.sin(t*5.5):69
-      wheel.rotation.z=(work?Math.cos(t*5.5)*.83:t*.12)
-    }
-  }
-
-  function watchtower(world,m,extra) {
-    const head=group(extra)
-    batch(extra,()=>{
-      cylinder(0,63,0,27,24,5,0x245b87,12)
-      ring(0,76,0,26,2,brass,PI/2)
-      for(let i=0;i<8;i++){
-        const a=tau*i/8
-        cylinder(26*Math.sin(a),70,26*Math.cos(a),1.4,1.4,14,0xffb544,7)
-      }
-      cylinder(0,101,0,15,9,10,0x246f8c,12)
-      cylinder(0,112,0,12,12,19,glow(0x67e7ff),12)
-      cylinder(0,122,0,8,17,8,0x2d6f92,12)
-      cylinder(0,127,0,5,11,5,snowTop,10)
-      orb(0,130,0,4,4,4,brass)
-    })
-    batch(head,()=>{
-      for(const d of [-1,1]){
-        cylinder(0,112,15*d,8,8,9,brass,12,PI/2)
-        cylinder(0,112,21*d,6,6,4,glow(0xc4fcff),12,PI/2)
-      }
-      for(const d of [-1,1])box(d*12,112,0,4,16,11,iron)
-    })
-    const flash=halo(world,head,0,112,22,86,76,0x73dfff,.68)
-    const beamMap=geometryFor('signal-sweep',()=>texture(Art.layer(c=>{
-      c.translate(128,0)
-      const ramp=grad(c,0,256,'#fff9a900','#ffec78ae','#fffa5257','#fff8bf00')
-      path(c,[-10,3,10,3,109,240,0,255,-109,240],ramp)
-      path(c,[-3,12,3,12,65,222,-65,222],ramp)
-    },256,256,1)))
-    const pivot=group(m.g)
-    const fan=decal(pivot,0,.31,81,104,162,mat(world,{map:beamMap,transparent:true,depthWrite:false,opacity:.59}))
-    return (s,t,work)=>{
-      const bright=work||s.stock?.light>0
-      head.rotation.y=t*2.3
-      m.dial.rotation.y=t*1.68
-      flash.scale.setScalar(53+Math.sin(t*3)*13+(bright?29:0))
-      pivot.rotation.y=extra.visible?head.rotation.y:m.dial.rotation.y
-      fan.visible=bright||extra.visible
-      fan.material.opacity=bright?.66:.32
-    }
-  }
-
-  function finishedSite(world,s,n,smoke) {
-    const m=building(world,n,n.type,smoke)
-    const extra=group(m.g),master=group(m.g)
-    const cap=n.type==='mill'||n.type==='hut'?3:2
-    const flag=pennant(m.g,-26,n.type==='beacon'?69:81,-4,0xe6452b)
-    const update=({mill:sawmill,hut:shelter,beacon:watchtower,store:depot})[n.type](world,m,extra,master,smoke)
-    const reveal=ceremony(world,m.g,49,levelOf(s,n))
-    m.draw=(s,t)=>{
-      const level=levelOf(s,n)
-      const bump=reveal(level,t,s.reduced)
-      if(!(m.g.visible=level>0))return
-      const work=n.work>0||s.hero.busy&&s.hero.goal?.node===n
-      const q=level===1?n.birth||0:0
-      const scale=s.reduced?1:clamp(1-q*1.47+Math.sin(q*PI)*.32,.002,1)+bump*.243
-      m.g.scale.setScalar(scale)
-      extra.visible=level>=2
-      master.visible=level>=3
-      flag.pole.visible=level>cap
-      flag.flag.rotation.y=.2+Math.sin(t*3)*.44
-      update(s,t,work)
-    }
-    return m
-  }
-
-  // 各级机械围绕同一个炉膛长高，添柴时木料落点保持不动。
-  function furnaceStages(world,heater,s,smoke) {
-    const {g,pipe,crown}=heater
-    const press=group(g),engine=group(g),turret=group(g)
-    const exhaust=group(g)
-    const pistons=[]
-    for(const d of [-1,1]){
-      const cap=group(pipe,d*40,82,-9)
-      batch(cap,()=>{
-        cylinder(0,2,0,3,3.7,11,0xffdf8e,10)
-        cylinder(0,6,0,7,7,4,iron,10)
-        cylinder(0,8.4,0,6.8,7.2,2,0xffb03b,10)
-      })
-      pistons.push(cap)
-    }
-    batch(pipe,()=>{
-      for(const d of [-1,1]){
-        const x=d*40
-        beam(d*33,48,9,x,63,2,4,0xfe9932)
-        cylinder(x,63,-9,8.3,8.3,17,0x207786,12)
-        cylinder(x,61,-9,8.5,8.5,3,glow(0xffda45))
-        cylinder(x,70,-9,8.5,8.5,3,brass)
-      }
-    })
-    batch(crown,()=>{
-      cylinder(0,109,0,20,21,9,0x12737c,20)
-      cylinder(0,115,0,22.4,22.4,4,0xffbd3f,20)
-      cylinder(0,117,0,17.8,17.8,1.8,0x672725,20)
-      cylinder(0,118,0,14,14,2,glow(0xffb33f),20)
-      for(let i=0;i<10;i++){
-        const a=i*tau/10
-        box(19.8*Math.sin(a),109,19.8*Math.cos(a),4,7,2,glow(0xffd563),0,a)
-      }
-    })
-    batch(press,()=>{
-      for(let i=0;i<12;i++){
-        const a=i*tau/12
-        box(Math.sin(a)*32,62,Math.cos(a)*32,10,10,4,0x1a747d,0,a)
-        orb(Math.sin(a)*35,62,Math.cos(a)*35,1.8,1.8,1.8,0xffcd52)
-      }
-      ring(0,57,0,34,2.5,brass,PI/2,0,0,28)
-      ring(0,67,0,31.5,2.5,0xffb83a,PI/2,0,0,28)
-    })
-    batch(engine,()=>{
-      for(const d of [-1,1]){
-        const x=d*35
-        cylinder(x,75,-28,12,13,57,0x255b78,14)
-        cylinder(x,108,-28,9,12,13,0xc84725,14)
-        for(const h of [53,79,102,114])cylinder(x,h,-28,13.5,13.5,4,0xf4972b,14)
-        cylinder(x,117,-28,9,9,3,0x57322d,12)
-        cylinder(x,119,-28,6.5,6.5,3,glow(0xffad2f),12)
-        for(const i of [-1,0,1]){
-          const a=i*.67
-          box(x+Math.sin(a)*12,91,-28+Math.cos(a)*12,4,17,2.3,glow(0xff8822),0,a)
-        }
-        // Heat exchanger, with elbow collars at each bend.
-        const points=[[19,86,1],[25,96,1],[39,98,0],[47,89,-2],[47,58,1],[41,49,6]]
-        for(let j=1;j<points.length;j++){
-          const [a,b,c]=points[j-1], [u,v,w]=points[j]
-          beam(a*d,b,c,u*d,v,w,4.1,0xf08727,10)
-          orb(u*d,v,w,4.8,4.8,4.8,0xe59b40)
-        }
-        for(const h of [65,80])cylinder(47*d,h,0,5.6,5.6,4,iron,10)
-      }
-      ring(0,44,0,40.1,2.9,0xffb233,PI/2,0,0,28)
-    })
-    const chimneys=[-1,1].map(d=>smoke(engine,d*35,119,-28,.39))
-    batch(turret,()=>{
-      cylinder(0,120,0,29,21,8,0xa13424,18)
-      cylinder(0,125,0,30,30,5,0xffb633,20)
-      cylinder(0,132,0,19,24,11,0x146575,18)
-      cylinder(0,139,0,21,21,6,0xfaae33,20)
-      cylinder(0,142,0,17,17,2,glow(0xffb336),20)
-      ring(0,142,0,14.5,2.6,glow(0xfffc8a),PI/2,0,0,26)
-      for(let i=0;i<8;i++){
-        const a=i*PI/4,x=Math.sin(a),z=Math.cos(a)
-        beam(x*24,127,z*24,x*29,138,z*29,2.7,0xffc143)
-        orb(x*29,139,z*29,3.5,3.5,3.5,glow(0xffed73))
-        box(x*22,132,z*22,7.6,10,3.8,glow(0x56ebfb),0,a)
-      }
-    })
-    batch(exhaust,()=>{
-      for(let i=-1;i<2;i++){
-        const k=i===0?1:.66
-        orb(i*7,8,0,6*k,12*k,5,glow(i?0xff8320:0xffdc44))
-        cylinder(i*7,17*k,0,.2,5,21*k,glow(i?0xffac17:0xffed75),7,0,0,-.17)
-      }
-    })
-    exhaust.position.y=142
-    const fan=cog(engine,0,75,27,11,0xe47926)
-    const flag=pennant(g,-40,100,-18,0xe6442d)
-    const gauge=group(g,31,47,26.8)
-    batch(gauge,()=>{box(0,2,0,1.65,6,1.8,0xbd332c);orb(0,0,.8,1.65,1.65,1.5,iron)})
-    // 单独调节熔炉的自发光，不影响暖屋的窗灯和信标。
-    const burner=mat(world,{vertexColors:true})
-    g.traverse(o=>{if(o.material===emissive)o.material=burner})
-    let last=-1,drive=0
-    const reveal=ceremony(world,g,62,s.rank)
-    return (s,t)=>{
-      const rank=s.rank,k=clamp(s.heat/100,0,1),flash=s.reduced?0:s.fire.pulse||0
-      const power=clamp(k*7,0,1)
-      if(last<0)drive=t
-      else drive+=clamp(t-last,0,.09)*power
-      last=t
-      burner.color.setRGB(.093+.907*power,.025+.975*power,.047+.953*power)
-      const bump=reveal(rank,t,s.reduced)
-      pipe.visible=rank>=2
-      press.visible=crown.visible=rank>=3
-      engine.visible=rank>=4
-      turret.visible=rank>=5
-      exhaust.visible=rank>=5&&power>.06
-      flag.pole.visible=rank>5
-      flag.flag.rotation.y=Math.sin(t*4)*.37
-      gauge.rotation.z=1.38-k*2.76+flash*.16
-      pipe.scale.y=1+bump*.09
-      for(let i=0;i<2;i++)pistons[i].position.y=82+Math.sin(drive*4+i*PI)*(2.5+2.5*k)
-      crown.rotation.y=drive*.31
-      fan.rotation.z=drive*1.8
-      turret.rotation.y=-drive*.45
-      exhaust.rotation.z=Math.sin(t*6)*.17
-      exhaust.scale.y=power*(.7+.3*k)*(.9+Math.sin(t*8)*.21)
-      g.scale.setScalar(1+flash*.04+bump*.17)
-      heater.plume.position.y=rank>=5?149:rank>=3?121:103
-      heater.source.y=rank>=5?151:rank>=3?121:104
-      heater.source.intensity=(.3+.64*k+flash*.37)*power
-      for(const vent of chimneys)vent.intensity=power*(.35+.52*k)
-    }
-  }
-
-  function boiler(world,fire,smoke) {
-    const g=onGround(world,fire.x,fire.y)
-    const coal=0x682c28, red=0xc74728, rim=0xe78732
-    const firebox=group(g,0,30,34)
-    firebox.rotation.x=-.31
-    batch(g,()=>{
-      cylinder(0,6,0,47,51,10,0x4e5466,24)
-      for(let i=0;i<19;i++) {
-        const a=i*tau/19
-        soft(Math.sin(a)*43,7,Math.cos(a)*43,13.6,13,12,[0x967365,0xba8970,0xd29865][i%3],0,a)
-      }
-      cylinder(0,13,0,40,44,7,coal,24)
-      cylinder(0,31,0,37,42,36,red,24)
-      cylinder(0,54,0,30,37,16,0xb83322,20)
-      cylinder(0,46,0,39,40,6,iron,24)
-      cylinder(0,48,0,40,40,2,rim,24)
-      cylinder(0,14,0,43,43,4,rim,24)
-      for(let i=0;i<12;i++) {
-        const a=(i+.5)*tau/12
-        const x=Math.sin(a),z=Math.cos(a)
-        if(z<.8) {
-          box(x*39,33,z*39,5,33,4,iron,-.13,a)
-          orb(x*43,22,z*43,2,2,2,brass)
-          orb(x*40,42,z*40,1.8,1.8,1.8,brass)
-        }
-        cylinder(x*32,56,z*32,2.3,2.3,12,0xea5b28,8,-.39,a)
-      }
-      // 黄铜烟囱与圆顶阀门。
-      cylinder(0,63,0,28,34,7,iron,18)
-      cylinder(0,66,0,29,29,4,brass,18)
-      cylinder(0,70,0,19,26,7,red,16)
-      cylinder(0,82,0,17,18,22,iron,16)
-      for(let i=0;i<10;i++) {
-        const a=tau*i/10
-        box(Math.sin(a)*17.3,81,Math.cos(a)*17.3,5,12,1.8,glow(0xffaa2a),0,a)
-      }
-      cylinder(0,93,0,21,19,7,0xc03624,18)
-      cylinder(0,98,0,22,22,4,brass,18)
-      cylinder(0,100,0,17,17,2,coal,18)
-      cylinder(0,101.2,0,14,14,1,glow(0xff9a30),18)
-      for(const d of [-1,1]){
-        cylinder(42*d,28,-3,6,7,39,iron,12)
-        cylinder(42*d,49,-3,8,8,5,brass)
-        cylinder(42*d,53,-3,6,6,5,red)
-        cylinder(42*d,11,-3,8,8,4,brass)
-        cylinder(42*d,37,-3,7,7,4,brass)
-      }
-      for(let i=0;i<3;i++)wood(-40+(i===1?11:i===2?5:0),i===2?15:6,37,28,5.7,-.72)
-      cylinder(31,47,20,8,8,6,0x69372f,16,PI/2)
-      cylinder(31,47,24,6.7,6.7,3,0xfff4c6,16,PI/2)
-      for(const a of [-1,0,1])box(31+Math.sin(a)*5,47+Math.cos(a)*5,26,1.1,2,1.5,iron,0,0,-a)
-    })
-    batch(firebox,()=>{
-      cylinder(0,0,3,24,24,12,0x592d2f,20,PI/2)
-      ring(0,0,8,22,3,brass)
-      cylinder(0,0,10,19,19,2,0x662225,20,PI/2)
-      cylinder(0,0,11,17,17,2,glow(0xff4d15),20,PI/2)
-      for(let i=0;i<10;i++) {
-        const a=i*PI/5
-        orb(Math.sin(a)*22,Math.cos(a)*22,11,1.8,1.8,1.8,0xffdf84,0,0,0,6)
-      }
-      for(let i=-2;i<=2;i++)cylinder(i*5,-10,17,1.1,1.1,10,coal,6)
-      box(0,-9,17,34,2.7,2.7,coal)
-    })
-    const flames=[]
-    for(let i=0;i<5;i++) {
-      const a=group(firebox,(i-2)*4,-9,13+Math.abs(i-2))
-      const k=1-Math.abs(i-2)*.2
-      batch(a,()=>{
-        orb(0,8,0,7*k,10*k,3.7,glow(i===2?0xfffc8c:0xffba1b))
-        cylinder(1,18*k,0,.1,5,17*k,glow(i===2?0xffed50:0xff9e16),6,0,0,-.14)
-      })
-      flames.push(a)
-    }
-    const pipe=group(g)
-    batch(pipe,()=>{
-      for(const sign of [-1,1]){
-        const x=40*sign
-        cylinder(x,64,-9,5,6,38,0x984422)
-        for(const h of [59,78])cylinder(x,h,-9,7,7,5,brass)
-        cylinder(x,81,-9,4,4,2,glow(0xffb51d))
-        beam(x,60,-8,sign*18,66,-15,5.2,0xbe6427)
-      }
-    })
-    const crown=group(g)
-    batch(crown,()=>{
-      for(let i=0;i<8;i++){
-        const a=i*PI/4
-        cylinder(Math.sin(a)*29,65,Math.cos(a)*29,4,4,12,brass,7)
-      }
-      ring(0,70,0,29,3,0xe99e2b,PI/2)
-      ring(0,74,0,26,1.8,glow(0xffd73b),PI/2)
-      cylinder(0,103,0,19,19,5,red,18)
-      cylinder(0,106,0,13,13,2,glow(0xff9f39),18)
-    })
-    const warm=halo(world,firebox,0,0,24,119,120,0xff7031,.8)
-    const plume=halo(world,g,0,109,6,80,63,0xff8c32,.56)
-    const source=smoke(g,0,104,0,1.15)
-    return {g,flames,warm,plume,pipe,crown,source}
-  }
-
-  function arc(x,y,z,width,curve,r,color,angle=0) {
-    // 连续弧管让近距离的眉眼与嘴角不会露出分段的切面。
-    const shape=geometryFor(['arc',width,curve,r,angle].join('/'),()=>{
-      const p=[],ix=[],steps=17,n=10
-      for(let i=0;i<=steps;i++){
-        const u=i*2/steps-1
-        const lens=Math.atan2(curve*2*u+angle,width)
-        const taper=r*(1-.22*u*u)
-        for(let j=0;j<n;j++){
-          const a=j*tau/n,h=taper*Math.sin(a)
-          p.push(width*u-h*Math.sin(lens),curve*u*u+angle*u+h*Math.cos(lens),taper*Math.cos(a)-.018*width*width*u*u)
-          if(i){
-            const a=(i-1)*n+j,b=(i-1)*n+(j+1)%n
-            ix.push(a,a+n,b+n,a,b+n,b)
-          }
-        }
-      }
-      const g=new T.BufferGeometry()
-      g.setAttribute('position',new T.Float32BufferAttribute(p,3))
-      g.setIndex(ix)
-      g.computeVertexNormals()
-      return g
-    })
-    append(shape,x,y,z,1,1,1,color)
-    for(const d of [-1,1])orb(x+width*d,y+curve+angle*d,z-.018*width*width,r*.79,r*.79,r*.79,color,0,0,0,8)
-  }
-
-  function person(world,base,id) {
-    const lead=id<0,child=!lead&&id%2===0
-    const cloth=lead?0x106ce4:[0xe73b3d,0xf6a719,0x9c55c4,0x09ac8e][id%4]
-    const dark=lead?0x0c3d9a:[0x9b2636,0xc64b21,0x643981,0x096467][id%4]
-    const accent=lead?0x42b7ff:[0xff8264,0xffd858,0xf484bc,0x25dac2][id%4]
-    const scarf=lead?0xff7119:[0x13bad1,0xe64a2f,0xf9a41b,0x9ed6fa][id%4]
-    const skin=lead?0xffc87e:[0xffc995,0xe7a476,0xffc785,0xfab786][id%4]
-    const hair=lead?0x602719:[0x663621,0x673122,0xb55324,0x50232b][id%4]
-    const boots=0x4c2a2a, white=0xfff0d3
-    const body=group(base,0,14,0)
-    const trunk=group(body,0,-14,0)
-    const face=group(trunk,0,46,0)
-    const legs=[], arms=[], loads=[]
-    const mitt=lead?0x8e3c22:dark
-    const tail=group(trunk,-8,31,11)
-    const pom=group(face,0,21,-1.4)
-    const eyes=group(face,0,-1.2,0),joy=group(face),lips=group(face),smile=group(face),sigh=group(face),brows=[]
-    // 软领、羽绒横绗缝、包带、袖章和随步态摆动的针织围巾。
+  // 同一副关节用于战术地图和可旋转的近景。成年伐木人穿皮靴、束腰长衫和兜帽斗篷。
+  function person(world,base,id){
+    const lead=id<0
+    const cloth=lead?0x31516d:[0x882d22,0x73462a,0x375142,0x693b2e][id%4]
+    const dark=lead?0x17283c:0x492b20,scarf=lead?0x8a5324:0x523123
+    const skin=lead?0xb07951:0xb68b6b,hair=0x39251b,boots=0x37241c,mitt=0x654331
+    const fur=lead?0x96846a:0x887761
+    const body=group(base,0,28,0),trunk=group(body,0,-28,0)
+    const face=group(trunk,0,57,0),tail=group(trunk,0,50,-5)
+    const legs=[],arms=[],loads=[]
     batch(trunk,()=>{
-      orb(0,23,0,13,15,11,cloth,0,0,0,15)
-      orb(0,15,0,13.5,5.9,11.9,dark)
-      for(let i=0;i<3;i++)orb(0,17.3+i*5.3,0,13.5-.45*i,5.3,11.8-.4*i,cloth,0,0,0,15)
-      cylinder(0,16,0,13,13.3,3.7,boots,16)
-      soft(0,16,13,5.4,4.6,2.7,brass)
-      soft(0,16,14.6,2.7,2.5,1,0x862c23)
-      box(0,23,11.5,1.8,11,1.8,0xf7d39c)
-      soft(0,25.5,12.7,3.2,3.5,1.8,brass)
-      orb(0,31,0,15.3,5.7,13.3,scarf,0,0,0,16)
-      orb(0,33,0,15.6,4.8,13.9,scarf,.02,0,-.1,16)
-      orb(0,29.8,0,15.9,2.25,14,0xffce54,0,0,.03,16)
-      soft(0,24,-11,23.5,21,11,0x9f4a23)
-      soft(0,28,-14,25,10,9,0xc5662c)
-      for(const d of [-1,1]){
-        if(lead){
-          soft(d*7,23,9.9,3.1,13.3,3.2,0x773b23,.15,0,d*.1)
-          box(d*7.4,23,11.5,3.6,2.5,1.7,brass)
-        }
-        soft(d*7,24,-18,3.1,15,3.2,0x773b23)
-        soft(d*7,24,-19.8,3.6,2.5,1.7,brass)
-        soft(d*11,18,6,5.2,6,5.2,0x85421b,0,d*.76)
+      cylinder(0,29,0,7.9,11.5,16,cloth,14)
+      cylinder(0,22,0,11.4,11.7,1.5,dark,14)
+      cylinder(0,42,0,10.2,7.8,14,cloth,16)
+      cylinder(0,34,0,8.8,9.1,3,boots,16)
+      box(0,34,9.25,3.2,2.3,.9,brass)
+      box(0,34,9.72,2.3,1.3,.5,boots)
+      for(let j=0;j<5;j++)orb(0,37+j*1.9,8.73+j*.34,.55,.55,.47,brass)
+      beam(-7,47,6.9,5,35,6.8,1.42,mitt)
+      soft(7.4,31,5,4,7,4.6,mitt,0,.5)
+      soft(7.4,32.6,6.7,4.1,3.5,2,boots,0,.5)
+      cylinder(0,47,0,6.8,12.9,7.4,scarf,16)
+      for(let i=0;i<28;i++){
+        const a=i*tau/28
+        rock(9.3*Math.sin(a),48+Math.cos(a)*.6,9.2*Math.cos(a),2.7,1.75+(i%4)*.35,2.4,i%3?fur:0x736045,.3,a)
       }
+      cylinder(0,51,0,4.9,5.9,6,scarf)
+      orb(0,46.6,10,1.65,1.75,1.15,brass)
+      soft(0,39,-8,15,14,6,boots)
     })
     batch(tail,()=>{
-      soft(0,-7,1.3,6.5,15.6,3.8,scarf,-.2)
-      soft(0,-12,2.5,6.6,2.7,3.8,0xffdb72,-.2)
-      for(let i=-1;i<=1;i++)cylinder(i*2,-16,3,.85,.92,4,scarf,6)
+      for(let i=-4;i<=4;i++){
+        const h=27+Math.cos(i*.96)*3
+        soft(i*2.2,-h*.5,-5,2.9,h,2+(i%2)*.3,i%2?dark:cloth,.23,0,i*.048)
+      }
     })
     batch(face,()=>{
-      orb(0,.8,-1,20.2,19.2,18.5,dark,0,0,0,18)
-      orb(0,.1,0,20.6,18.6,18.6,cloth,0,0,0,18)
-      for(const d of [-1,1]) {
-        orb(d*17.3,-1,.5,5.4,8.1,7,dark,0,0,0,12)
-        orb(d*18.8,-1,2.5,4.3,6.5,6.2,scarf)
-        orb(d*20,-1,4,3.1,4.4,4.6,0xffb148)
-      }
-      orb(0,-1.8,8.2,18.6,15.8,11.2,white,0,0,0,16)
-      // 绒毛不是一圈均匀的白线，局部错开以露出针织内衬。
-      for(let i=0;i<21;i++) {
-        const a=i*tau/21
-        orb(Math.sin(a)*15.2,-1.7+Math.cos(a)*12.3,11.6,
-          3.7+.35*Math.cos(i),3.6,3.3,white,0,0,-a,8)
-      }
-      orb(0,-1.3,11.6,15,12.6,10.2,0xd97948,0,0,0,18)
-      orb(0,-1.8,12.3,14.8,12.3,10,skin,0,0,0,22)
-      for(const d of [-1,1]) {
-        orb(d*10,-4.8,19.2,2.9,1.72,1.1,0xf77a65,.13,d*.56,0,12)
-        orb(d*13,3.6,14,1.8,4.3,2.7,hair,0,0,d*.28)
-        if(child) {
-          orb(d*13.7,-10,9.5,3,5,3.2,hair,.24,0,d*.1)
-          orb(d*14.7,-12.6,10,2.8,1.8,3.1,scarf)
-        }
-      }
-      orb(0,-4.14,22.5,1.4,1.23,1.12,0xf38243)
-      for(const [x,w] of [[-6.9,4],[-2,3.5],[2.7,3.4]])orb(x,7.7,17,w,3.6,2.4,hair,0,0,-.36)
-      orb(0,10,-1.2,20.8,12.3,18.1,cloth,0,0,0,18)
-      orb(0,10,1,21,5,19,dark,0,0,0,18)
-      orb(0,12.8,1,20,4.4,18.3,cloth,0,0,0,18)
-      for(let i=0;i<18;i++){
-        const a=tau*i/18
-        orb(Math.sin(a)*17.6,15.1,Math.cos(a)*15.35+1,2.04,3.25,1.64,accent,-.46,a,0,10)
-      }
-      if(lead) {
-        for(const d of [-1,1]) {
-          const a=.35*d
-          soft(d*8.4,11.7,15,16.4,11.5,6.5,0x77331c,0,a,d*.05)
-          soft(d*8.4,11.9,16.7,15.3,10.6,6.1,0xffb126,0,a,d*.05)
-          soft(d*8.6,12,17.6,12.2,7.5,5.6,0x123c64,0,a,d*.05)
-          soft(d*8.65,11.35,18.25,11.3,5.4,5.1,0x136b9a,0,a,d*.05)
-          soft(d*8.6-1.2,12.9,20.25,5.2,1.9,1.9,glow(0x8af5ff),0,a,.28)
-          orb(d*8.6+2.7,13.5,20.1,1,1,1,glow(0xbdffff),0,a,0,7)
-        }
-        box(0,11.3,18.7,5.5,3.6,3.5,brass)
-      } else {
-        orb(0,11.8,18.2,5.4,5.4,1.8,white)
-        orb(0,11.8,19.2,3.1,3.1,1.6,scarf)
-      }
-    })
-    batch(pom,()=>{
-      orb(0,0,0,6.9,6.5,6.9,lead?0xff9220:white)
-      for(let i=0;i<6;i++){
-        const a=i*tau/6
-        orb(Math.cos(a)*4.5,2,Math.sin(a)*4.6,2.3,3.3,2.6,lead?0xff9b28:white,0,0,0,7)
-      }
-    })
-    for(const d of [-1,1]) {
-      const brow=group(face,d*6.1,4.2,20.2)
-      batch(brow,()=>arc(0,0,0,2.8,-.82,.81,0x512533,-d*.34))
-      brows.push(brow)
-    }
-    batch(eyes,()=>{
+      orb(0,1,-.7,5.8,7.5,5.9,cloth,0,0,0,16)
+      orb(0,.3,1.8,4.05,5.1,4.2,skin,0,0,0,16)
+      cylinder(0,-3,3.1,4.3,2.1,6,hair,11,-.16)
+      orb(0,-1.2,5.77,.92,1.37,1.01,skin,-.18)
       for(const d of [-1,1]){
-        orb(d*6,-.3,21.5,2.52,3.35,1.6,0x3c1928,0,d*.2,0,14)
-        orb(d*6,-1.82,22.58,1.8,1.3,.62,0x943f2d,0,d*.2,0,10)
-        orb(d*6-.7,.86,23,.92,1.02,.68,glow(0xfff8e9),0,0,0,10)
-        orb(d*6+.4,-1.41,23.15,.39,.43,.33,glow(0xffe8d0),0,0,0,7)
+        orb(1.58*d,.48,5.66,.64,.27,.25,0x221812)
+        beam(2.82*d,1.32,4.96,.65*d,.94,5.98,.36,hair)
+        beam(3.95*d,2.6,3.6,3.77*d,-2.9,4.16,.79,hair)
+        beam(1*d,-2.36,6.6,2.85*d,-3,5.85,.54,hair)
+      }
+      // Lined hood with a stitched opening rather than a knitted cap.
+      for(let i=-10;i<=10;i++){
+        const a=i*.205,b=(i+1)*.205
+        beam(Math.sin(a)*4.6,Math.cos(a)*5.9,4.2,Math.sin(b)*4.6,Math.cos(b)*5.9,4.2,.87,dark)
       }
     })
-    batch(joy,()=>{for(const d of [-1,1])arc(d*6,-.7,22.4,2.7,-1.86,1.03,0x432034,-d*.43)})
-    batch(smile,()=>arc(0,-7.5,21.6,3.3,1.3,.76,0x7f282c))
-    batch(lips,()=>{
-      orb(0,-7.5,21.5,3.8,2.28,1,0x6c2638,.44)
-      orb(0,-8.6,22,2.6,1.15,.62,0xff6868,.46)
-    })
-    batch(sigh,()=>orb(0,-7.26,21.6,1.87,1.78,.96,0x7d2735,.3))
-    for(const d of [-1,1]) {
-      const leg=group(base,5.9*d,14,0)
-      const boot=group(leg,0,-7,0)
-      batch(leg,()=>orb(0,-3.1,0,5.35,7.8,5.6,dark))
-      batch(boot,()=>{
-        soft(0,-2.3,1,10.4,9.1,13.8,boots)
-        soft(0,-3.5,3,10.8,7,15.3,0x6b3726)
-        soft(0,-6.4,2.3,11.5,2.5,16.8,0x301f2b)
-        soft(0,1.3,.5,10.6,3.2,12.8,white)
-        for(const h of [-1.5,-3.3])box(0,h,8,7.6,1.4,2,0xd2803b,-.25)
+    for(const d of [-1,1]){
+      const leg=group(base,4.27*d,28,0),boot=group(leg,0,-14,0)
+      batch(leg,()=>{
+        cylinder(0,-7,0,3.82,3.1,14,0x493d34)
+        orb(0,-13,.4,3.32,3.1,3.3,0x493d34)
       })
-      const arm=group(trunk,d*12.7,28,0)
-      const elbow=group(arm,0,-8.4,0)
+      batch(boot,()=>{
+        cylinder(0,-6.5,0,3.38,2.52,12,boots)
+        cylinder(0,-2.7,0,3.71,3.68,2.2,mitt)
+        soft(0,-11.3,1.7,6.1,4.5,10.4,0x4a3022)
+        soft(0,-13.42,1.8,6.55,1.68,10.9,0x231b17)
+      })
+      const arm=group(trunk,d*9.4,46,0),elbow=group(arm,0,-10,0)
       batch(arm,()=>{
-        orb(0,-3.2,0,5.77,7,6.2,cloth)
-        cylinder(0,-6,0,5.8,5.7,2.2,accent,12)
+        orb(0,-1,0,3.74,3.8,3.94,cloth)
+        cylinder(0,-5.6,0,3.73,3.08,9.8,cloth)
+        cylinder(0,-4,0,3.81,3.74,1,scarf)
       })
       batch(elbow,()=>{
-        orb(0,-1.5,0,5.47,5.6,5.4,cloth)
-        cylinder(0,-4,0,5.53,5.43,3.5,white,12)
-        orb(0,-7.8,.5,5.1,5.6,5.63,mitt)
-        orb(-d*3,-7,3.8,2.9,3.7,2.8,mitt)
+        orb(0,0,0,3.18,3.26,3.2,cloth)
+        cylinder(0,-4.2,0,3.15,2.53,7.6,cloth)
+        cylinder(0,-5.8,0,3.18,2.87,3.7,boots)
+        orb(0,-8.8,.5,2.46,3.2,2.94,mitt)
+        orb(-d*1.8,-8,1.51,1.12,1.69,1.04,mitt)
       })
       legs.push({leg,boot});arms.push({arm,elbow})
     }
     const axe=group(base)
     if(lead)batch(axe,()=>{
-      beam(0,0,-6,0,0,29,1.94,0x944624,12)
-      beam(0,0,-4,0,0,5,2.28,0x663626)
+      beam(0,0,-6,0,0,29,1.1,0x794226,12)
+      beam(0,0,-4,0,0,5,1.29,0x663626)
       soft(0,1.7,27.3,7.7,8.4,9.5,0x354665)
       box(0,-3.64,27.3,6,5,11.5,0x7286a3)
       soft(0,-7,27.3,4.1,3.3,13.6,0xc9e6fb,.11)
@@ -1302,12 +569,12 @@ const FrostView = (() => {
       for(const x of [-8,8])cylinder(x,0,0,5.26,5.26,1.57,0xc57931,12,0,0,PI/2)
     })
     for(let i=0;i<(lead?10:1);i++)loads.push(put(trunk,lumber.clone()))
-    const vapor=group(face,0,-6,23.7)
+    const vapor=group(face,0,-2,7)
     for(let i=0;i<3;i++){
       const tex=halo(world,vapor,0,0,0,10,10,0xe5f8ff,.34)
       tex.material.depthTest=true
     }
-    return {body,face,arms,legs,loads,axe,tail,pom,trunk,eyes,joy,lips,smile,sigh,brows,vapor}
+    return {body,face,arms,legs,loads,axe,tail,trunk,vapor}
   }
 
   // The runners trail the player instead of turning in place with the
@@ -1396,7 +663,7 @@ const FrostView = (() => {
   }
 
   function awake(avatar,a,t,lead,s,sled=null) {
-    const {body,face,arms,legs,loads,axe,tail,pom,trunk,eyes,joy,lips,smile,sigh,brows,vapor}=avatar
+    const {body,face,arms,legs,loads,axe,tail,trunk,vapor}=avatar
     const cold=!lead&&!a.saved, low=lead&&s.heat<26
     const happy=a.applause>0 || (s.done && s.heat>0)
     const moving=a.walking&&!s.done, phase=a.walk*PI/27
@@ -1416,28 +683,16 @@ const FrostView = (() => {
     const sign=Math.sin(a.heading)>0?1:-1
     const gait=moving?2.55*Math.abs(step):Math.sin(t*2.8)*.72
     const wave=happy?Math.sin(t*12):0
-    body.position.y=14+gait+a.pop*6-crouch*1.7-bend*3.2+(cold?-2:0)+(happy?Math.abs(wave)*2:0)
+    body.position.y=28+gait*.65+a.pop*6-crouch*1.7-bend*3.2+(cold?-2:0)+(happy?Math.abs(wave)*2:0)
     body.rotation.x=(moving?.11:0)+a.lean+crouch*.145+bend*.44-lift*.13-rebound+(cold?.12:0)
     body.rotation.z=step*.072+sway+(chop?sign*(lift*.092-.054):0)
     body.rotation.y=chop?sign*(-.2*lift+.08):0
     face.rotation.order='YXZ'
-    face.rotation.x=-.56+Math.sin(t*3)*.035+crouch*.24+(cold?.04:0)
+    face.rotation.x=-.13+Math.sin(t*3)*.035+crouch*.24+(cold?.04:0)
     face.rotation.y=happy?direction*.06:chop?-sign*(s.spec?.45:.82):Math.sin(t*1.3)*.09
     face.rotation.z=happy?Math.sin(t*9)*.085:cold?sway:-step*.04
     tail.rotation.z=-.13+step*.19-(s.weather*.37)
     tail.rotation.x=-.13-.18*Math.abs(step)
-    pom.position.x=-step*.95+(cold?sway*17:0)
-    pom.position.y=22+gait*.3+rebound*3
-    const blink=(t+(lead?.63:1.74+a.id*.69))%(cold?2.48:3.32)
-    eyes.scale.y=Math.max(.07,1-Math.max(0,1-Math.abs(blink-.11)/.097))
-    eyes.visible=!happy
-    joy.visible=happy
-    smile.visible=!(chop||cold||happy||low)
-    sigh.visible=!happy&&(cold||low||chop)
-    lips.visible=happy
-    sigh.scale.x=1+(cold?.36*Math.sin(t*26):chop?lift*.31:.08)
-    brows[0].rotation.z=-(brows[1].rotation.z=chop?.39:low||cold?-.37:.07)
-    for(const b of brows)b.position.y=4.2+(happy?.38:cold?-.45:chop?-.93:0)
     const breathPeriod=cold||low?1.16:2.46
     for(const [i,o] of vapor.children.entries()){
       const f=((t+.19*i+(lead?.62:a.id*.34))%breathPeriod)/.98
@@ -1455,10 +710,10 @@ const FrostView = (() => {
       const d=i?1:-1
       const {arm,elbow}=arms[i], {leg,boot}=legs[i]
       const swing=step*d
-      leg.rotation.x=swing*.79-(chop?d*.23:0)
-      leg.position.y=14+Math.max(0,-d*Math.cos(phase))*(moving?2.1:0)-crouch*.9
+      leg.rotation.x=swing*.51-(chop?d*.23:0)
+      leg.position.y=28+Math.max(0,-d*Math.cos(phase))*(moving?2.1:0)-crouch*.9
       boot.rotation.x=-swing*.28+crouch*.2
-      arm.position.x=d*(chop?11.9:12.7)
+      arm.position.x=d*(chop?9.1:9.4)
       arm.rotation.order='YZX'
       arm.rotation.y=chop?-d*.67:0
       arm.rotation.z=d*(chop?-.18:cold?-.26:happy?(1.86+.34*wave):a.sliding?.77:.18)
@@ -1552,11 +807,11 @@ const FrostView = (() => {
   function iceCage() {
     const g=new T.Group()
     return batch(g,()=>{
-      cylinder(0,3,0,26,30,6,0x71c6ea,8)
+      cylinder(0,1,0,15,19,2,0x839195,9)
       for(let i=0;i<9;i++) {
         const a=tau*i/9
-        const h=i%2?14:25
-        cylinder(22*Math.sin(a),h*.52,22*Math.cos(a),1,7,h,i%2?0xa4e5ff:0x58c9ff,5,.32,a)
+        const h=i%2?4:8
+        cylinder(15*Math.sin(a),h*.52,15*Math.cos(a),1,4,h,i%2?0xc7dbe2:0x99b8c8,5,.32,a)
       }
     })
   }
@@ -1589,10 +844,10 @@ const FrostView = (() => {
     const world=new T.Scene()
     world.fog=new T.Fog(0xb0d6f1,642,761)
     world.userData.camp={halos:new Map(),disposables:[]}
-    const zoom=3.9
+    const zoom=4.3
     const camera=new T.OrthographicCamera(-X/zoom,X/zoom,400/zoom,-400/zoom,.1,1800)
     camera.position.set(0,335,543)
-    camera.lookAt(0,48,0)
+    camera.lookAt(0,39,0)
     put(world,new T.HemisphereLight(0xeffaff,0x98a8cf,2.14))
     put(world,new T.DirectionalLight(0xffead4,2.43),-230,530,440)
     put(world,new T.DirectionalLight(0xb1edff,1.33),340,220,-300)
@@ -1605,30 +860,36 @@ const FrostView = (() => {
     },360,480,2))
     world.userData.camp.disposables.push(snowy)
     decal(world,0,-11,-43,360,480,mat(world,{map:snowy}))
-    const pine=treeShape(2)
+    const pine=treeShape()
     for(const [x,z,k] of [[51,-92,1.32],[-62,-94,1.28],[-24,-158,1],[5,-180,1.32],[76,-36,1],[-77,-30,.99]]) {
       const g=put(world,pine.clone(),x,-11,z)
       g.scale.setScalar(k)
     }
     const stage=group(world)
     batch(stage,()=>{
-      cylinder(0,-4,0,45,46,12,0x7b4930,40)
-      for(let i=0;i<34;i++){
-        const a=i*tau/34
-        const x=Math.sin(a)*44,z=Math.cos(a)*44
-        soft(x,-4,z,8.4,13,4.5,i%3===1?0x9e6035:0xbf7542,0,a)
-        orb(x,3+.65*Math.sin(i),z,5.2,3.4+Math.sin(i),5,snowTop)
+      cylinder(0,-4,0,47,48,12,0x39332a,48)
+      const r=rng(985)
+      // Raised flagstone dais with snow along the unwalked rim.
+      for(let j=-6;j<=6;j++){
+        const z=j*7
+        const width=Math.sqrt(47*47-z*z)
+        const count=Math.ceil(2*width/16)
+        for(let i=0;i<count;i++){
+          const w=width*2/count
+          const x=-width+(i+.5)*w
+          const shade=[0x6f6960,0x5c5b55,0x7b776e,0x686057][Math.floor(r()*4)]
+          box(x,3.7,z,w-.32,5.3,6.8,shade)
+        }
       }
-      cylinder(0,3,0,45,49,6,snowTop,48)
-      ring(0,4,0,44.7,3.1,snowTop,PI/2,0,0,44)
-      for(let i=0;i<11;i++){
-        const x=39*Math.sin(i*3.4)
-        const z=37*Math.cos(i*3.4)
-        orb(x,6,z,4+Math.sin(i)*2,1.6,4,snowTop)
+      for(let i=0;i<68;i++){
+        const a=i*tau/68,x=Math.sin(a),z=Math.cos(a)
+        rock(x*45,4,z*45,4+r()*3,2+r()*1.6,4+r()*3,0x9bacae,0,a)
+        rock(x*45,6,z*45,2+r()*4,.7+r()*1.4,4,0xc9d2d1,0,a)
+        if(i%3)rock(x*37,6.4,z*37,4+r()*2,r(),r()*4,0xabb9bd,0,a)
       }
       for(const side of [-1,1]){
         lantern(side*42,0,-42)
-        orb(side*42,1,-42,11,6,11,snowTop)
+        rock(side*42,1,-42,11,4,11,0xd2dcda)
       }
     })
     for(const d of [-1,1])halo(world,stage,d*42,41,-36,36,43,0xffa840,.63)
@@ -1743,38 +1004,7 @@ const FrostView = (() => {
     const tow=toboggan(world,shadow)
     const patches=groundMarks(world)
     const airborne=flyingSnow(world)
-    const smoke=movingParts(world)
-    const template=Array.from({length:3},(_,i)=>treeShape(i))
-    const stump=batch(new T.Group(),()=>{
-      cylinder(0,7,0,10,14,13,0x885036,10)
-      cylinder(0,14,0,9,9,2,0xffbd67,10)
-      cylinder(0,15.5,0,5,5,.8,0xd1793c,10)
-    })
-    forest(world,land)
-    drifts(world,land,s)
-    fence(world,land)
-    const trees=s.trees.map((a,i)=>{
-      const g=onGround(world,a.x,a.y)
-      makeShadow(g,73,59)
-      const pine=put(g,template[i%3].clone())
-      const root=put(g,stump.clone())
-      return {pine,root,a}
-    })
-    if(s.spec.home){
-      const [x,y]=s.spec.home
-      building(world,{x,y},'hut',smoke)
-    }
-    const heater=boiler(world,s.fire,smoke)
-    const upgradeFurnace=furnaceStages(world,heater,s,smoke)
-    const plate=geometryFor('construction-dash',()=>texture(Art.layer(c=>construction(c,46,30),92,60,2)))
-    const plotMat=mat(world,{map:plate,transparent:true,depthWrite:false})
-    const sites=s.sites.map(n=>{
-      const model=finishedSite(world,s,n,smoke)
-      makeShadow(model.g,110,93)
-      const plot=decal(world,n.x,.25,n.y/D,92,60/D,plotMat)
-      plot.rotation.z=.06
-      return {model,n,plot}
-    })
+
     const cage=iceCage()
     const cast=actors(s).map(a=>{
       const base=onGround(world,a.x,a.y)
@@ -1794,60 +1024,25 @@ const FrostView = (() => {
       }
       moveCamera()
       thaw?.draw(s,t)
-      const pulse=s.reduced?0:s.fire.pulse
-      const warmth=s.heat/100
       sun.intensity=(night?2.15:2.55)-s.weather*.73
       sky.intensity=(night?2.45:2.12)+s.weather*.19
       patches(s,t,goal)
       airborne(s)
-      for(const {pine,root,a} of trees){
-        const k=a.left?.94+a.initial*.012:a.hit||.001
-        pine.visible=k>.03
-        pine.scale.set(k*(1-.15*a.focus),k,k*(1-.19*a.focus))
-        pine.rotation.z=s.reduced?0:(Math.sin(t*3+a.x)*(.015+s.weather*.043)+a.sway+Math.sign(s.hero.x-a.x)*a.focus*.21)
-        pine.rotation.x=s.reduced?0:-a.focus*.224
-        root.visible=!a.left
-      }
-      for(const {model,n,plot} of sites) {
-        plot.visible=!levelOf(s,n)
-        model.draw(s,t)
-      }
       const sled=tow(s,t)
       for(const {a,model,base,spin,lead,frost} of cast) {
         base.visible=!a.hidden
         if(a.hidden)continue
         const cold=!lead&&!a.saved
         if(frost)frost.visible=cold
-        spin.scale.setScalar(lead?1.18:.9)
+        spin.scale.setScalar(lead?.9:.78)
         spin.rotation.y=cold?(a.x<216?.37:-.37):a.applause>0||s.done?(a.x<216?.15:-.15):a.heading
         spin.position.x=cold?Math.sin(31*t)*.8:0
         spin.position.y=cold?-3:0
         base.position.set(a.x,.6,a.y/D)
         awake(model,a,t,lead,s,lead?sled:null)
       }
-      upgradeFurnace(s,t)
-      const power=clamp(warmth*7,0,1),r=(.56+.54*warmth+pulse*.24)*power
-      heater.warm.visible=heater.plume.visible=power>.03
-      heater.warm.scale.set(144*r,132*r,1)
-      heater.plume.scale.set(95*r,77*r,1)
-      for(let i=0;i<5;i++) {
-        const a=heater.flames[i]
-        a.visible=power>.04
-        a.scale.y=power*(.26+r*.52+Math.min(.27,warmth*2.2))*(.82+Math.sin(t*8+i*3)*.13)
-        a.rotation.z=Math.sin(t*7+i)*.19
-      }
-      for(const {o,i,source} of camp.smoke) {
-        const {x,y,z,k,intensity}=source
-        if(!(o.visible=intensity>0&&o.parent.visible))continue
-        const a=(t*.39+i/8)%1
-        const size=k*(13+41*a)
-        o.scale.set(size,size*.9,1)
-        o.material.rotation=a*2.2+i*3.6
-        o.material.color.setRGB(.26+a*.46,.34+a*.47,.45+a*.43)
-        o.material.opacity=(.74-.31*a)*Math.sin(PI*a)**.73*intensity
-        o.position.set(x+a*a*(41+s.weather*71)+Math.sin(5*a+t*.9)*5,y+a*64*k,z-9*a)
-      }
       renderer.render(world,camera)
+      field(c,s,land,t)
     }
     // 在老 WebGL 上下文释放前清掉它登记的材质、纹理和几何缓存。
     // 保留 CPU 端顶点、贴图与场景，恢复后 Three.js 会按需重新上传。
@@ -1926,8 +1121,8 @@ const FrostView = (() => {
   function groundMarks(world) {
     const g=group(world)
     const stamp=mat(world,{map:tracks(),opacity:.76,transparent:true,depthWrite:false})
-    const waypoint=mat(world,{color:0x38a8ff})
-    const marker=mat(world,{color:0xffbe19})
+    const waypoint=mat(world,{color:0x97521e})
+    const marker=mat(world,{color:0xc78e37})
     const ringGeo=geometryFor('target',()=>new T.RingGeometry(.92,1,48))
     const coin=geometryFor('coin',()=>new T.CircleGeometry(1,10))
     const circle=put(g,new T.Mesh(ringGeo,marker))
@@ -1973,495 +1168,175 @@ const FrostView = (() => {
     }
   }
 
-  // WebGL2 被浏览器禁用时仍可用 Canvas 进行相同操作，关卡逻辑和碰撞范围不改变。
-  // 全图中会同时看见数百棵林带松树，复用局部绘制的带积雪树冠。
-  function spruce(id,night) {
-    return geometryFor('spruce'+id+'/'+night,()=>Art.layer(c=>{
-      c.translate(38,96)
-      const random=rng(822+id)
-      rect(c,-7,-26,14,29,3,grad(c,-22,4,'#402935','#864027','#5c2e20'))
-      for(const x of [-4,0,4])line(c,x,-21,x-1,1,x===4?'#552828':'#aa6240',1.2)
-      for(const d of [-1,1])oval(c,d*9,0,5,2.9,'#c0dcf8')
-      const body=['#105964','#145869','#115360','#146963'][id]
-      const drops=night?['#d1e9fc','#a9cefa','#6d9ad8']:['#fff','#e2f5ff','#9fc6ed']
-      for(let i=0;i<4;i++){
-        const k=[1,.84,.64,.43][i],j=(random()-.5)*4
-        c.save();c.translate(j,-29-i*13)
-        c.scale(k,.73+k*.27)
-        oval(c,0,3,26,12,'#123e54')
-        for(const d of [-1,1]){
-          c.save();c.scale(d,1)
-          c.beginPath();c.moveTo(0,-23);c.quadraticCurveTo(10,-15,27,-2)
-          c.quadraticCurveTo(31,4,21,8);c.lineTo(0,10);c.closePath()
-          c.fillStyle=body;c.fill();c.restore()
+  // 静态城镇分层合成在积雪地表上方。物资、烟气、工地与房屋等级随局内状态更新。
+  function field(c,s,land,t,software=false){
+    const camera=eye(s)
+    const visible=(x,y,r=122)=>Math.abs(x-camera.x)<216/camera.zoom+r&&Math.abs(y-camera.y)<400/camera.zoom+r
+    const actorsHere=actors(s).filter(a=>!a.hidden&&visible(a.x,a.y))
+    c.save()
+    c.translate(216,400);c.scale(camera.zoom,camera.zoom);c.translate(-camera.x,-camera.y)
+    function pine(x,y,k,stand){
+      const size=(stand?114:91)*k
+      if(stamp(c,'camp',stand?5:4,x,y-size*.45,size))return
+      line(c,x,y,x,y-size*.73,'#55412d',4*k)
+      for(let i=0;i<6;i++){
+        const top=y-size*(.53+i*.075),w=k*(20-2.4*i)
+        path(c,[x-w,top+size*.37,x,top,x+w,top+size*.36,x+4,top+size*.34,x-5,top+size*.38],'#3d5049')
+        path(c,[x-w*.93,top+size*.32,x,top,x+w*.72,top+size*.27,x-2,top+size*.23],'#d0d8d5')
+      }
+    }
+    for(const f of land.fences){
+      if(!visible(f.x,f.y,170))continue
+      for(let i=0;i<=f.n;i++){
+        const x=f.x+i*32,y=f.y+i*32*f.angle*D
+        line(c,x,y,x,y-14,'#493324',4)
+        if(i<f.n){
+          for(const h of [-5,-11])line(c,x,y+h,x+32,y+h+32*f.angle*D,'#785a3e',3)
+          line(c,x,y-13,x+32,y-13+32*f.angle*D,'#ededdd',1.5)
         }
-        for(const d of [-2,2,-1,1,0]) {
-          const x=d*11,y=6-3*Math.abs(d)+random()*3
-          oval(c,x,y+3,10,9,grad(c,y-4,y+12,'#278581',body,'#104657'))
-          oval(c,x,y-3,10,8,rad(c,x-4,y-8,15,...drops))
-          oval(c,x+1,y-7,7,6,rad(c,x-2,y-10,13,...drops))
+        dot(c,x,y-14,2.3,'#eaedf0')
+        if(i===f.lamp){
+          line(c,x,y-13,x,y-28,'#563826',3)
+          rect(c,x-3,y-29,6,7,0,'#edb75c','#432d1f',1.5)
         }
-        oval(c,0,-13,14,13,rad(c,-5,-18,19,...drops))
-        if(i===3)oval(c,0,-18,19,15,rad(c,-8,-24,22,...drops))
+      }
+    }
+    for(const n of land.trees)if(visible(n.x,n.y))pine(n.x,n.y,n.k,n.id!==0)
+    for(const [x,y,r] of land.stones)if(visible(x,y))stamp(c,'camp',6,x,y,4*r,3.1*r)
+    const landings=[s.fire,...s.trees,...s.sites].sort((a,b)=>a.y-b.y)
+    const glow=(x,y,r)=>{c.fillStyle=rad(c,x,y,r,'#ffcf73b0','#f1923e42','#df672900');c.fillRect(x-r,y-r,r*2,r*2)}
+    for(const n of landings){
+      const {x,y}=n
+      if(!visible(x,y))continue
+      c.save()
+      const hearth=n===s.fire,tree=n.kind==='tree'
+      const level=hearth?s.rank:levelOf(s,n)
+      const size=hearth?108+Math.min(level,6)*3:tree?89:91+Math.min(level,6)*3
+      const overlap=actorsHere.some(a=>Math.abs(a.x-x)<size*(tree?.24:.43)&&a.y>y-10&&a.y<y+36)
+      if(overlap&&!software)c.globalAlpha=.65
+      if(tree){
+        if(n.left){
+          c.translate(x,y);c.rotate(s.reduced?0:n.sway*.5+Math.sign(s.hero.x-x)*n.focus*.13)
+          pine(0,0,1.01+n.initial*.015,false)
+        }else{
+          rect(c,x-7,y-8,14,9,0,'#473420')
+          oval(c,x,y-8,7,3.6,'#bc9863','#463426',1.4)
+          oval(c,x,y-8,3,1.7,null,'#80643d',.8)
+        }
+      }else{
+        const index=hearth?0:{store:1,hut:2,mill:3,beacon:7}[n.type]
+        oval(c,x,y+7,size*.48,size*.18,level?'#2a211c5c':'#56463339')
+        if(!level){
+          path(c,[x-50,y,x-5,y-24,x+50,y,x+5,y+25],'#57504352','#41372c',1.4)
+          for(const [u,v] of [[-48,0],[48,0],[4,24],[-4,-24]])line(c,x+u,y+v,x+u,y+v-16,'#694d2c',3)
+          c.globalAlpha=.48
+        }
+        if(!stamp(c,'camp',index,x,y-size*.29,size)){
+          path(c,[x-31,y+14,x-31,y-22,x,y-40,x+31,y-23,x+31,y+14],'#544532','#2e261e',2)
+          path(c,[x-37,y-21,x,y-53,x+37,y-21,x+25,y-20,x,y-38,x-25,y-20],'#d2d8da','#51453a',2)
+          rect(c,x-10,y-12,20,26,0,hearth?'#ac561e':'#30261f')
+        }
+        if(hearth){
+          if(s.heat>0)glow(x-3,y-12,33+5*Math.sin(t*5)+s.heat*.2)
+          if(s.heat>0&&!s.reduced)for(let j=0;j<7;j++){
+            const phase=(t*.4+j/7)%1
+            const u=x+3+phase*phase*(23+s.weather*50),v=y-size*.71-phase*52
+            const r=4+phase*16
+            c.fillStyle=rad(c,u,v,r,'#433d3777','#79797900')
+            c.fillRect(u-r,v-r,r*2,r*2)
+          }
+        }else if(level&&n.type==='beacon'&&s.stock.light>0)glow(x,y-56,36)
+        if(level>1)for(let j=0;j<Math.min(5,level);j++){
+          const xx=x+size*.34,yy=y+6-j*4
+          line(c,xx-10,yy+3,xx+8,yy-3,'#533823',4)
+          line(c,xx-10,yy+2,xx+8,yy-4,'#c1935c',1)
+        }
+      }
+      c.restore()
+    }
+    if(software){
+      const frame=land.sleigh(s,t)
+      if(frame){
+        c.save();c.translate(frame.x,frame.z*D);c.rotate(-frame.yaw)
+        rect(c,-10,-18,20,36,0,'#7a5036','#3f3026',1.5)
+        for(const d of [-1,1])line(c,11*d,-20,11*d,20,'#4b382b',3)
         c.restore()
       }
-    },76,104,2))
+      for(const a of actorsHere){
+        const lead=a===s.hero,k=lead?1:.88
+        c.save();c.translate(a.x,a.y)
+        oval(c,1,0,13,4,'#19292a58')
+        c.scale((Math.sin(a.heading)>.1?-1:1)*k,k)
+        const pace=a.walking&&!s.reduced?Math.sin(a.walk*PI/27):0
+        if(!stamp(c,'camp',lead?8:9,0,-21-Math.abs(pace)*2,45)){
+          for(const d of [-1,1])line(c,d*3,-15,d*4+pace*3,0,'#3a2a1d',4)
+          path(c,[-10,-9,-6,-31,6,-31,10,-9],lead?'#7c542b':'#77382b')
+          dot(c,0,-34,5,'#50382a')
+        }
+        if(a.load)for(let j=0;j<Math.min(a.load,5);j++)line(c,9,-16-j*3,16,-19-j*3,'#8b552a',2.7)
+        if(lead&&a.busy&&a.goal?.job==='tree'){
+          c.translate(-7,-25);c.rotate(-1.15+a.swing*5)
+          line(c,0,0,-22,0,'#5b391b',2.8);path(c,[-18,-4,-18,4,-25,6,-25,-6],'#495255')
+        }
+        c.restore()
+      }
+    }
+    if(!s.map){
+      const {x,y}=s.hero
+      oval(c,x,y+2,18,8,null,'#29231390',3)
+      oval(c,x,y+1,18,8,null,'#f8d787',1.7)
+    }
+    c.restore()
   }
 
-  function fallback(c,s,t,ground,land,aim) {
+  function fallback(c,s,t,ground,land,aim){
     if(s.reduced)t=0
     c.save()
     const camera=eye(s),area=land.area
     c.translate(216,400)
     c.scale(camera.zoom,camera.zoom)
     c.translate(-camera.x,-camera.y)
-    c.fillStyle=(palettes[s.spec.sky]||palettes.sun)[2]
+    c.fillStyle='#b7c5cc'
     c.fillRect(camera.x-X/camera.zoom,camera.y-400/camera.zoom,W/camera.zoom,H/camera.zoom)
     c.drawImage(ground,area.left,area.top,area.width,area.height)
     if(typeof FrostPowder!=='undefined')FrostPowder.draw(c,s,t)
-    function pine(x,y,k,stump,n) {
-      c.save();c.translate(x,y);c.scale(k,k)
-      if(stump){
-        rect(c,-7,-15,14,18,3,grad(c,-17,3,'#94502c','#572f29'))
-        oval(c,0,-14,8.4,5.3,'#ffbc6e','#6c321a',1.4)
-        oval(c,0,-14,4.7,2.7,null,'#b87039',1.2)
-      }else{
-        if(n&&!s.reduced){
-          const lean=n.sway+Math.sign(s.hero.x-n.x)*n.focus*.24+Math.sin(t*3+n.x)*(.015+s.weather*.04)
-          c.rotate(lean);c.scale(1-.14*n.focus,1-.06*n.focus)
-        }
-        const i=Math.floor(Math.abs(x*3+y))%4
-        c.drawImage(spruce(i,s.spec.sky==='night'||s.spec.sky==='dusk'),-38,-96,76,104)
-      }
-      c.restore()
-    }
-    function smoke(x,y,k=1,p=.33) {
-      for(let i=0;i<6;i++){
-        const f=(i/6+t*p)%1
-        const u=x+(7+35*s.weather)*f*f+Math.sin(i*13+f*6)*4,v=y-f*52*k,r=(6+f*14)*k
-        dot(c,u,v,r,rad(c,u,v,r,'#78849f6c','#c7dcec5c','#d1edfc00'))
-      }
-    }
-    function cogwheel(x,y,r,a,metal='#ffb62c') {
-      c.save();c.translate(x,y);c.rotate(a)
-      dot(c,0,0,.87*r,'#314964',metal,2.4)
-      for(let i=0;i<10;i++){
-        c.rotate(PI/5)
-        rect(c,-r*.11,-1.12*r,r*.22,.4*r,.8,metal)
-        if(i%2)line(c,0,0,0,-r*.79,metal,r*.16)
-      }
-      dot(c,0,0,r*.35,metal)
-      dot(c,0,0,r*.16,'#455476')
-      c.restore()
-    }
-    function banner(x,y) {
-      line(c,x,y,x,y-30,'#73422d',3)
-      const tip=17+Math.sin(t*5)*3
-      path(c,[x,y-28,x+tip,y-28,x+tip-4,y-22,x+tip,y-16,x,y-16],'#ef4427')
-      dot(c,x,y-31,2.6,'#ffd12b')
-      dot(c,x+6,y-22,2.5,'#fff4ca')
-    }
-    function lightbox(x,y,w,h) {
-      rect(c,x-w/2-2,y-h/2-2,w+4,h+4,3,'#5b2d25')
-      rect(c,x-w/2,y-h/2,w,h,2,grad(c,y-h/2,y+h/2,'#ff9627','#fff5a0'))
-      line(c,x,y-h/2,x,y+h/2,'#99472b',2)
-      line(c,x-w/2,y,x+w/2,y,'#99472b',2)
-      rect(c,x-w*.62,y+h/2+1,w*1.24,3,1.6,'#fff')
-    }
-    function roof(x,y,w,cap) {
-      path(c,[x-w,y,x,y-w*.68,x+w,y,x+w-1,y+7,x,y-w*.5,x-w,y+7],cap,'#603733',1.5)
-      path(c,[x-w,y,x-w+6,y-12,x+3,y-w*.8,x+w-3,y-12,x+w,y,x,y-w*.61],
-        grad(c,y-w*.7,y,'#fff','#cfe9fb','#f6fdff'))
-      for(const d of [-1,1])for(let i=0;i<5;i++){
-        const p=i/5
-        oval(c,x+d*w*(1-p),y-w*.61*p-3,5.5,4.5,'#effbff')
-      }
-    }
-    function stack(x,y) {
-      rect(c,x-6,y-17,12,23,3,'#a95132')
-      rect(c,x-8,y-20,16,5,2,'#fff')
-      oval(c,x,y-20,4.5,1.8,'#475a65')
-      smoke(x,y-20,.78)
-    }
-    function shine(x,y,r) {
-      c.fillStyle=rad(c,x,y,r,'#fff9b7cf','#ffab313f','#ff962400')
-      c.fillRect(x-r,y-r,r*2,r*2)
-    }
-    function signOfUpgrade(n,level,r) {
-      const before=land.grades.get(n)||{level,at:-10}
-      if(before.level!==level){before.level=level;before.at=t}
-      land.grades.set(n,before)
-      const q=(t-before.at)/.83
-      if(q>=1||s.reduced)return
-      c.save()
-      c.globalAlpha=1-q
-      oval(c,0,0,r*(.9+q),r*(.9+q)*D,null,'#ffcc30',3)
-      for(let i=0;i<13;i++){
-        const a=tau*i/13
-        dot(c,Math.sin(a)*r*(1+q),Math.cos(a)*D*r*(1+q)-q*82,2,i%2?'#ff7437':'#fff596')
-      }
-      c.restore()
-    }
-    function house(n) {
-      const {x,y,type}=n
-      const level=levelOf(s,n),mill=type==='mill',work=n.work>0||s.hero.busy&&s.hero.goal?.node===n
-      c.save();c.translate(x,y)
-      signOfUpgrade(n,level,51)
-      if(!level){construction(c,0,0);c.restore();return}
-      darken(c,5,4,56,24)
-      if(!s.reduced&&level===1&&n.birth>0){
-        const k=clamp(1-n.birth*1.47+Math.sin(n.birth*PI)*.32,.01,1)
-        c.scale(k,k)
-      }
-      if(type==='beacon'){
-        if(s.stock?.light||work||level>1) {
-          c.save();c.scale(1,D);c.rotate(-t*2.3)
-          path(c,[-4,4,5,4,52,148,-52,148],grad(c,0,151,'#ffc94255','#ffee7285','#fff49800'))
-          c.restore()
-        }
-        oval(c,0,1,33,16,'#3b4a73')
-        for(const d of [-1,1]){
-          line(c,d*22,1,-d*10,-49,'#e6a427',4)
-          line(c,d*21,2,d*11,-55,'#874532',7)
-        }
-        for(let j=1;j<=3;j++)rect(c,-23+j*2,-j*14,46-j*4,5,2,'#d37a31')
-        rect(c,-20,-63,40,16,6,grad(c,-63,-47,'#ffa828','#ffed8b'),'#8f3632',4)
-        rect(c,Math.sin(t*1.68)*13-2,-66,4,20,1,'#a55d39')
-        path(c,[-23,-66,0,-80,23,-66],'#f95c28')
-        path(c,[-20,-69,0,-81,20,-69],'#fff')
-        shine(0,-56,39)
-        if(level>1){
-          rect(c,-13,-94,26,19,5,'#7aeeff','#287686',4)
-          line(c,-17,-94,17,-94,'#f6fafb',6)
-          line(c,-26,-43,26,-43,'#ffb12e',4)
-          dot(c,Math.sin(t*2.3)*16,-85,6,'#fcffff','#f09d24',3)
-          shine(Math.sin(t*2.3)*16,-84,24)
-        }
-      }else if(type==='store'){
-        rect(c,-33,-35,66,41,4,'#63312a')
-        for(const d of [-1,1])rect(c,d*30-4,-37,8,43,2,'#a64a2a')
-        for(let i=0;i<((s.stock?.reserve||work)?4:1);i++)for(let j=0;j<4-i;j++){
-          const dx=(j-1.5+i*.5)*12,dy=1-i*10
-          dot(c,dx,dy,5.6,'#f8b74a','#8e4027',1.6)
-          dot(c,dx,dy,2.8,'#d4832e')
-        }
-        rect(c,-35,-44,70,10,3,'#a83725')
-        rect(c,-36,-52,72,11,5,'#f6fbff')
-        if(level>=2){
-          for(const d of [-1,1])line(c,26*d,-39,26*d,-72,'#aa5222',5)
-          line(c,-29,-67,29,-67,'#17667e',7)
-          line(c,-30,-71,30,-71,'#fff',5)
-          const y=-52+(work?4*Math.sin(t*5.5):0)
-          rect(c,-18,y-4,36,9,4,'#a75025')
-          for(const d of [-1,1])rect(c,11*d-1.4,y-5,2.8,11,1,'#328491')
-          cogwheel(-16,-63,8,work?t*5:t*.2)
-        }
-      }else{
-        const trim=mill?'#237f8f':'#bc452e'
-        rect(c,-35,-43,70,49,5,'#7b432e')
-        for(let i=0;i<5;i++)rect(c,-35,-37+i*8,70,7,3,i%2?'#c46931':'#d28246')
-        path(c,[-35,-39,0,-66,35,-39],'#bd5e31')
-        stack(-17,-53)
-        roof(0,-39,43,trim)
-        lightbox(16,-18,18,17)
-        if(mill){
-          cogwheel(-14,-19,11,t*(work?8:1.7),'#b5ced6')
-          rect(c,-30,-7,33,9,4,'#b15725')
-          dot(c,-28,-3,4.5,'#fac359')
-          if(level>=2){stack(18,-43);cogwheel(15,-43,12,-t*2)}
-          if(level>=3){
-            line(c,0,-60,0,-83,'#944423',6)
-            c.save();c.translate(0,-82);c.rotate(-t*(work?4:.87))
-            for(let i=0;i<4;i++){
-              c.rotate(PI/2)
-              line(c,0,0,0,30,'#87412b',3)
-              rect(c,-5,9,12,19,2,'#138c9b','#116471',2)
-              rect(c,-5,23,12,3,1,'#ffbc35')
-            }
-            dot(c,0,0,6,'#ffad25','#89361e',2);c.restore()
-          }
-          if(work)for(let i=0;i<6;i++){
-            const q=(i/6+t*2)%1
-            rect(c,-16-q*23,-13-44*q+52*q*q,3,3,1,'#f8a22f')
-          }
-        }else{
-          rect(c,-26,-26,19,31,3,'#6c392c')
-          rect(c,-22,-21,11,10,2,'#ffb23f')
-          rect(c,-28,2,24,6,2,'#974720')
-          if(level>=2){
-            lightbox(0,-47,17,13)
-            roof(0,-54,19,trim)
-            for(const d of [-1,1])for(let i=0;i<4;i++)dot(c,d*(8+i*8),-48+i*4.1,2.3,i%2?'#ffc921':'#ff5934')
-          }
-          if(level>=3){
-            rect(c,4,-76,27,16,6,'#bc3524')
-            oval(c,17,-75,15,6,'#fe7a1f','#e8ad1b',3)
-            oval(c,17,work?-84:-77,13,4,'#ad2c1d')
-            smoke(18,-80,.52,work?.65:.32)
-          }
-          if(work||s.stock?.soup)for(let i=0;i<(work?3:1);i++){
-            const q=(t*.72+i/3)%1,x=21+Math.sin(5*q)*6,y=-23-q*41
-            path(c,[x,y+4,x-5,y-1,x-5,y-4,x-2,y-5,x,y-3,x+3,y-5,x+5,y-4,x+5,y,x,y+4],'#f64d5c')
-          }
-        }
-      }
-      if(level>(type==='mill'||type==='hut'?3:2))banner(-25,-53)
-      c.restore()
-    }
-    function stove() {
-      const {x,y}=s.fire
-      const lv=s.rank,power=clamp(s.heat*.07,0,1)
-      const hot=power>.2
-      c.save();c.translate(x,y)
-      signOfUpgrade(s.fire,lv,60)
-      oval(c,0,0,50,31,'#834a35','#574459',3)
-      for(let i=0;i<17;i++){
-        const a=tau*i/17
-        oval(c,Math.sin(a)*45,Math.cos(a)*27-2,7,5,i%2?'#b97d4c':'#d59a61')
-      }
-      if(lv>=4){
-        for(const d of [-1,1]){
-          rect(c,d*35-11,-99,22,66,7,'#2d6074','#66382e',2.5)
-          for(const h of [-95,-81,-59])rect(c,d*35-13,h,26,5,2,'#ed8c2a')
-          rect(c,d*35-5,-90,10,8,2,hot?'#ffa326':'#6c3b2d')
-          if(hot)smoke(35*d,-101,.55)
-        }
-      }
-      for(const d of [-1,1]){
-        const x=d*40
-        rect(c,x-7,-41,14,37,5,'#454772')
-        for(const h of [-40,-11])rect(c,x-8,h,16,5,2,'#f6a43f')
-        if(lv>=2){
-          rect(c,x-6,-66,12,34,4,'#1c727f','#86432d',2)
-          rect(c,x-8,-64+Math.sin(t*4)*3*d,16,8,3,'#f5ae24','#984530',2)
-          line(c,x,-46,21*d,-59,'#ef932b',7)
-        }
-      }
-      rect(c,-38,-49,76,58,17,grad(c,-49,8,'#c53e23','#fc6323','#923028'),'#6d4045',3)
-      for(const d of [-1,1])line(c,31*d,-41,35*d,-8,'#4c4b67',5)
-      oval(c,0,-43,38,20,'#ae4127','#f09424',4)
-      oval(c,0,-52,33,13,'#313d61','#e38630',3)
-      if(lv>=3){
-        oval(c,0,-51,32,14,'#008490','#fdab29',4)
-        for(let i=0;i<7;i++){
-          const a=i*PI/6
-          dot(c,29*Math.cos(a),-51+12*Math.sin(a),2.5,'#ffcd4c')
-        }
-      }
-      const top=lv>=5?-110:lv>=3?-87:-74
-      rect(c,-17,top,34,-top-49,8,'#394164','#e27827',3)
-      for(let i=-1;i<=1;i++)rect(c,i*10-2,-67,4,12,2,hot?'#ffb32a':'#6c3b2d')
-      oval(c,0,-71,21,9,'#8d372b','#f08925',3)
-      if(lv>=3){
-        rect(c,-21,-87,42,14,5,'#168780')
-        for(let i=-2;i<=2;i++)rect(c,i*8-2,-85,4,10,1,hot?'#ffe063':'#56382b')
-      }
-      if(lv>=4){
-        for(const d of [-1,1])path(c,[d*44,-46,d*49,-72,d*38,-80,d*19,-66],null,'#f1a02c',5,false)
-        cogwheel(0,-40,9,t*2)
-      }
-      if(lv>=5){
-        rect(c,-25,-109,50,19,6,'#126c79','#e49520',3)
-        for(let i=-2;i<=2;i++)rect(c,i*10-3,-103,6,10,1,hot?'#5ee5ef':'#224860')
-        oval(c,0,-89,27,6,'#e29d2a')
-      }
-      oval(c,0,top,21,11,hot?'#ffac2b':'#6a3843','#a53e25',4)
-      oval(c,0,top,15,7,hot?'#ffde45':'#301d29')
-      if(lv>=5&&hot){
-        shine(0,top,44*power)
-        for(let i=0;i<8;i++){
-          const a=tau*i/8-t*.43
-          dot(c,26*Math.cos(a),top+12*Math.sin(a),3,'#ffef8c','#ee9c22',1.2)
-        }
-        path(c,[-9,top,1,top-15-6*Math.sin(t*6),9,top],'#fff683')
-      }
-      if(lv>5)banner(-41,-88)
-      if(hot)smoke(0,top)
-      dot(c,26,-24,7,'#fff7cb','#943435',2)
-      const theta=s.heat/100*2.64-1.32
-      line(c,26,-24,26+5*Math.sin(theta),-24-5*Math.cos(theta),'#b82725',2)
-      dot(c,0,3,23,'#713322','#f7b43a',3)
-      dot(c,0,3,19,power>.7?'#fc4e18':power>.2?'#ba3721':'#471f2b','#461b2a',2)
-      if(power>.03)shine(0,4,(42+s.heat*.36)*power)
-      if(power>.04)for(let i=-1;i<=1;i++){
-        const h=power*(24-Math.abs(i)*5+s.heat*.05+Math.sin(t*7+i)*3)
-        path(c,[i*7-7,12,i*7+2,12-h,i*7+8,12],i?'#ffbb12':'#fff890')
-      }
-      rect(c,-16,12,32,3,1,'#612723')
-      for(let i=-2;i<=2;i++)rect(c,i*6-1,8,2,10,1,'#63292d')
-      c.restore()
-    }
-    function sleigh(frame) {
-      const {x,z,yaw}=frame
-      line(c,x,z*D,s.hero.x,s.hero.y-10,'#74432b',1.9)
-      darken(c,x,z*D,21,12)
-      c.save();c.translate(x,z*D);c.scale(1,D);c.rotate(-yaw)
-      for(const d of [-1,1])line(c,d*10,-17,d*10,21,'#893822',3.4)
-      for(let i=0;i<5;i++)rect(c,-14,i*6-17,28,5.4,1,i%2?'#b65529':'#fb9438')
-      for(let i=4;i<s.hero.load;i++)rect(c,-15,-10-(i-4)*4,30,5,1.6,'#fb9c32','#853723',1.3)
-      c.restore()
-    }
-    function person(a) {
-      const {x,y}=a,lead=a===s.hero,cold=!lead&&!a.saved
-      const [light,color,shade]=lead?['#47c8ff','#0975f1','#13398f']:[
-        ['#ff9180','#e94848','#992737'],['#ffe778','#e99918','#933f22'],
-        ['#d29aff','#8a49c2','#532d83'],['#52ead9','#0aa494','#136374']
-      ][Math.abs(a.id||0)%4]
-      const u=Math.sin(a.heading||0),step=a.walking?Math.sin(a.walk*.12):0
-      const happy=a.applause>0||s.done&&s.heat>0
-      const swing=lead&&a.busy&&a.goal?.job==='tree'
-      c.save();c.translate(x,y);c.scale(lead?1:.84,lead?1:.84)
-      darken(c,0,0,26,12)
-      if(cold)c.translate(s.reduced?0:Math.sin(29*t)*1.12,1.8)
-      for(const d of [-1,1]){
-        const v=step*d*3
-        rect(c,d*6-5,-14+v,10,15,2,'#443140')
-        rect(c,d*6-5,-8+v,11,10,2,grad(c,-8+v,2+v,'#955332','#643626','#401f28'),'#432739',1)
-        line(c,d*6-4,-6+v,d*6+4,-6+v,'#d79256',1)
-      }
-      c.translate(0,-Math.abs(step)*2)
-      // 背囊绑带、木段年轮和露出的暖色切面。
-      const load=Math.min(frame&&lead?4:10,a.load),side=u>0?-1:1
-      c.save();c.scale(side,1)
-      for(let i=0;i<load;i++){
-        const y=-13-(i%6)*5.2-(i>=6?2.6:0),end=i>=6?28:22
-        rect(c,end-32,y-3,32,6,2,grad(c,y-3,y+3,'#e99e52','#aa592b','#78391d'),'#642820',1)
-        oval(c,end,y,3.4,3.5,'#ffc465','#6d331e',1)
-        dot(c,end,y,1.65,'#d4813e')
-      }
-      if(load)line(c,17,-11,17,-10-5.2*Math.min(6,load),'#e0a952',1.4)
-      c.restore()
-      for(const d of [-1,1]){
-        const raise=happy?10:step*d*3
-        oval(c,d*13,-15-raise,5.5,9,rad(c,d*13-2,-21-raise,14,light,color,shade))
-        oval(c,d*14,-9-raise,5,5.3,rad(c,d*14-2,-11-raise,8,'#be623e','#823827','#552b28'))
-        line(c,d*10,-13-raise,d*18,-13-raise,'#fff4d2',2.4)
-      }
-      rect(c,-12,-29,24,23,7,rad(c,-4,-23,19,light,color,shade),shade,1.1)
-      rect(c,-12,-12,24,4,1.5,'#56322e')
-      rect(c,-3,-12,6,4,1,'#ffb738')
-      line(c,0,-24,0,-12,'#d4eeff',1.5)
-      rect(c,-8,-22,6,12,2,'#ef8c13','#b54727',.8)
-      line(c,-7,-14,-3,-14,'#ffde65',2.5)
-      rect(c,-14,-27,28,7,3,grad(c,-27,-20,'#ffe875','#ff9d2b','#c14814'))
-      c.save();c.translate(0,-39-.8*Math.sin(3*t+x))
-      if(cold)c.rotate(-.09)
-      dot(c,0,0,20.5,rad(c,-7,-12,32,light,color,shade),shade,1.1)
-      for(const d of [-1,1]){
-        oval(c,d*18,3,4,6,'#e08620',shade,1.2)
-        oval(c,d*18,2,3,4,'#ffba2a')
-      }
-      c.translate(u*4,0)
-      oval(c,0,4,16,14,grad(c,-8,17,'#fffffb','#f8faee','#9eacc3'))
-      oval(c,0,4,13,11.7,rad(c,-3,2,15,'#ffeed0','#ffd4a1','#cd8150'))
-      for(const d of [-1,1]){
-        const dx=d*5.7
-        oval(c,d*8.5,7.7,2.6,1.65,cold?'#e87889':'#f09678')
-        line(c,dx-2,-1.6,dx+2,-1.8+Number(cold)*d*2,'#683732',1.35)
-        if(happy||t%4.1>3.99&&!cold)path(c,[dx-2,5,dx,3,dx+2,5],null,'#54282b',1.6,false)
-        else{
-          oval(c,dx,4,2.45,3.15,'#492130')
-          dot(c,dx-.8,2.6,.92,'#fff')
-          dot(c,dx+.8,5.2,.53,'#ffbb84')
-        }
-      }
-      oval(c,0,7,1.65,1.16,cold?'#dc5263':'#cd6544')
-      const grin=happy?3:cold||lead&&s.heat<22?-1.5:1.6
-      c.beginPath();c.moveTo(-3,10);c.quadraticCurveTo(0,10+2*grin,3,10)
-      c.lineWidth=1.25;c.strokeStyle='#703333';c.stroke()
-      rect(c,-19,-14,38,8,4,grad(c,-14,-6,light,color,shade))
-      for(let i=-4;i<=4;i++)line(c,i*4-1,-12,i*4+1,-9,light,1)
-      dot(c,0,-21,5.3,rad(c,-2,-23,8,'#fff391',lead?'#ffbd31':'#eff6ff',lead?'#b75b0d':'#a1bae9'))
-      if(lead){
-        rect(c,-4,-13,8,3,1,'#572c24')
-        for(const d of [-1,1]){
-          rect(c,-7+d*8,-16,14,9.5,3,grad(c,-16,-7,'#0a2149','#115d9a','#53d6fc'),'#ed9d17',2.3)
-          line(c,-4+d*8,-10,1+d*8,-13,'#d1f4ff',1.4)
-        }
-      }
-      c.restore()
-      if(lead){
-        const toward=swing?Math.sign(a.goal.node.x-a.x):Math.sign(u)||-1
-        c.save();c.scale(toward,1);c.translate(14,-10)
-        c.rotate(swing?-.16-1.35*Math.sin(a.progress*PI):.21+step*.17)
-        rect(c,-2,-2,31,4.6,1.7,grad(c,-2,3,'#cc804a','#723229'))
-        rect(c,21,-6,9,11,2,grad(c,-6,5,'#475b78','#222941'))
-        path(c,[21,2,30,2,32,8,19,8],grad(c,2,8,'#677691','#c6e1f1','#e7ffff'))
-        dot(c,25,-2,1.5,'#d6a24c')
-        c.restore()
-      }
-      if(cold)path(c,[-20,0,-23,-19,-10,-5,2,-16,7,-4,23,-20,20,0],
-        grad(c,-20,2,'#c9f8ff','#7bdeff','#479ce3'),'#c6f8ff',1.3)
-      c.restore()
-    }
-    const visible=(x,y,r=115)=>Math.abs(x-camera.x)<216/camera.zoom+r&&Math.abs(y-camera.y)<400/camera.zoom+r
-    for(const n of land.trees)if(visible(n.x,n.y))pine(n.x,n.y,n.k)
-    for(const f of land.fences){
-      if(!visible(f.x,f.y,170))continue
-      for(let i=0;i<=f.n;i++){
-        const x=f.x+i*32,y=f.y+i*32*f.angle*D
-        rect(c,x-3,y-17,6,21,2,'#8b4b2e')
-        oval(c,x,y-17,5,3,'#fff')
-        if(i<f.n){
-          line(c,x,y-10,x+32,y-10+32*f.angle*D,'#a66232',5)
-          line(c,x,y-13,x+32,y-13+32*f.angle*D,'#f1fbff',3)
-        }
-        if(i===f.lamp){
-          line(c,x,y-16,x,y-32,'#874738',3)
-          rect(c,x-5,y-38,10,11,2,'#ffd55b','#ae5724',1)
-          oval(c,x,y-38,7,4,'#fff')
-          shine(x,y-32,17)
-        }
-      }
-    }
-    for(const f of s.footprints){
-      if(!onSnow(s,f))continue
-      c.save();c.translate(f.x,f.y);c.rotate(-f.face)
-      c.globalAlpha=clamp((4.3-f.t)*.73,0,1)
-      oval(c,0,0,4.5,6.6,'#648bb96f','#fff9',1)
-      c.restore()
-    }
+    for(const f of s.footprints)if(onSnow(s,f))oval(c,f.x,f.y,2.8,4,'#4657675b')
     if(aim){
-      const radius=({fire:64,tree:34,guest:32,site:54,walk:16}[aim.kind]||30)+Math.sin(t*4)*3
-      oval(c,aim.x,aim.y,radius,radius*D,null,'#ffb41a',3)
+      const r=({fire:64,tree:34,guest:32,site:54,walk:16}[aim.kind]||30)+Math.sin(t*4)*3
+      oval(c,aim.x,aim.y,r,r*D,null,'#bd8d40',2.5)
     }
     if(s.hero.path.length){
-      c.save()
       c.beginPath();c.moveTo(s.hero.x,s.hero.y)
       for(const p of s.hero.path)c.lineTo(p.x,p.y)
-      c.setLineDash([1,12]);c.lineWidth=4.3;c.lineCap='round';c.strokeStyle='#078fef';c.stroke()
-      c.restore()
+      c.setLineDash([1,10]);c.lineWidth=3;c.lineCap='round';c.strokeStyle='#89511e';c.stroke()
     }
-    const frame=land.sleigh(s,t)
-    const layers=[]
-    for(const n of s.trees)layers.push([n,()=>pine(n.x,n.y,1,!n.left,n)])
-    if(s.spec.home){
-      const n={x:s.spec.home[0],y:s.spec.home[1],type:'hut',level:1}
-      layers.push([n,()=>house(n)])
-    }
-    for(const n of s.sites)layers.push([n,()=>house(n)])
-    layers.push([s.fire,stove])
-    if(frame)layers.push([{x:frame.x,y:frame.z*D},()=>sleigh(frame)])
-    for(const n of actors(s))if(!n.hidden)layers.push([n,()=>person(n)])
-    layers.sort((a,b)=>a[0].y-b[0].y)
-    for(const [n,draw] of layers)if(visible(n.x,n.y,166))draw()
-    for(const p of s.particles){
-      const r=p.size*clamp(1.1-p.life*.32,.2,1.05)
-      c.save();c.translate(p.x,p.z*D-p.h*V);c.rotate(p.angle)
-      rect(c,-.67*r,-r,r*1.34,r*2,1,p.kind==='chip'?'#c57d36':'#f4fcff')
-      c.restore()
-    }
+    for(const p of s.particles)dot(c,p.x,p.z*D-p.h*V,p.size,p.kind==='chip'?'#896039':'#fff')
     c.restore()
+    field(c,s,land,t,true)
   }
 
   function make(api,s) {
     const land=landmark(s,rng(8274+s.level))
     land.sleigh=hitch()
-    land.grades=new Map()
     const ground=backdrop(s,land)
+    // Prime only the visible scene on entry. The other two atlases remain
+    // in inert templates until the outer city or fishing ground is opened.
+    requestAnimationFrame(()=>{
+      art('camp')
+      if(!matchMedia('(min-width: 740px) and (min-aspect-ratio: 4/5)').matches||document.body.style.getPropertyValue('--valley'))return
+      const wide=()=>{
+        art('valley')
+        const panorama=sheets.get('valley')
+        if(panorama)document.body.style.setProperty('--valley','url("'+panorama.src+'")')
+      }
+      // Desktop uses the fishing panorama as a backdrop after the main view.
+      const camp=sheets.get('camp')
+      if(camp?.complete)wide()
+      else camp?.addEventListener('load',wide,{once:true})
+    })
     if(initialize(api))return diorama(s,land,ground)
     return {webgl:false,draw:(c,t,goal)=>fallback(c,s,t,ground,land,goal),dispose:()=>{}}
   }
 
-  return {make}
+  return {make,art,stamp,frame,text,waterway}
 })()

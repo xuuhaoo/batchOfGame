@@ -198,6 +198,17 @@ async function testGame(browser, game) {
     if (picture) report.colors[name] = await checkPicture(page, png)
   }
   const controls = page => checkControls(page, warn)
+  // The renderer may request a group after both window.load and a network
+  // idle interval. Verify all declared textures before this suite reloads
+  // the document. verify.mjs --loading exercises play while requests stall.
+  async function checkTextures(page) {
+    if (!game.atlases) return
+    const keys = await page.evaluate(async () => {
+      await Humans.ready
+      return document.querySelector('#scene').getContext('webgl2') ? Object.keys(HERO_ART).sort() : null
+    })
+    if (keys) assert.deepEqual(keys,game.atlases.flat().sort(),'分批贴图未全部到达')
+  }
   async function run(label, settings, task) {
     const context = await browser.newContext({ ...settings, serviceWorkers: 'block', locale: 'zh-CN' })
     // A failed data: image can otherwise put several megabytes of PNG into one report line.
@@ -242,6 +253,7 @@ async function testGame(browser, game) {
       if ([...errors].some(e => e.startsWith(label + ' '))) throw Error('初始化失败')
       await page.locator('#round').filter({ hasText: /第\s*1\s*关/ }).waitFor()
       await checkRound(page, 0)
+      await checkTextures(page)
       await task(page)
       assert.equal(page.url(), url, '页面发生意外跳转')
       if (![...errors].some(e => e.startsWith(label + ' '))) report.checks.push(label)
@@ -255,7 +267,7 @@ async function testGame(browser, game) {
   try {
     const html = readFileSync(index, 'utf8')
     const missing = [...html.matchAll(/<script\b[^>]*\bsrc=["']\.\/([^"']+)/gi)]
-      .map(match => match[1]).filter(file => !existsSync(join(directory, file)))
+      .map(match => match[1].split(/[?#]/,1)[0]).filter(file => !existsSync(join(directory, file)))
     assert(!missing.length, '未完成，缺少 ' + missing.join('、'))
 
     await run('desktop', { viewport: desktop }, async page => {
@@ -305,6 +317,7 @@ async function testGame(browser, game) {
       await click(cmd('list'))
       await click(entry(report.levels - 1))
       await page.reload()
+      await checkTextures(page)
       await checkRound(page, report.levels - 1)
       await click('#pause')
       assert.equal(await page.locator(cmd('sound')).innerText(), muted, '刷新后音效设置丢失')
@@ -445,6 +458,7 @@ async function testGame(browser, game) {
       const first = await seed(1)
       await finish()
       await page.reload() // Winning and closing the game must still preserve the next challenge.
+      await checkTextures(page)
       const second = await seed(2)
       assert.notEqual(first, second, '无尽第 1、2 局完全相同')
       await click('#levels')
@@ -468,6 +482,7 @@ async function testGame(browser, game) {
       await click('#restart')
       assert.equal(await seed(42), chosen, '重玩局号没有复现同一局')
       await page.reload()
+      await checkTextures(page)
       assert.equal(await seed(42), chosen, '刷新没有复现同一局')
       await capture(page, 'endless-42', true)
       await click('#pause')
@@ -481,8 +496,10 @@ async function testGame(browser, game) {
       assert.equal(await seed(2), second, '下一局没有复现第 2 局')
       const url = page.url()
       await page.goto(url + '&endless=42')
+      await checkTextures(page)
       assert.equal(await seed(42), chosen, '指定入口局号没有复现同一局')
       await page.goto(url)
+      await checkTextures(page)
       assert.equal(await seed(42), chosen, '入口局号未写入存档')
       report.endless = [1, 2, 42]
     })

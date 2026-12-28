@@ -63,37 +63,19 @@ function resolveRef(from, url) {
   return name
 }
 
-// The generated texture module is deliberately plain data. Check the payloads
-// without evaluating arbitrary game code in the build process.
+// Each file must assign just one declared, opaque WebP atlas. Validate the
+// RIFF envelope and frame header without evaluating source from the game.
 function inspectArt(source, name) {
-  assert(/\bconst\s+HERO_ART\s*=\s*(?:Object\.freeze\(\s*)?\{/.test(source), name+' 未声明 HERO_ART')
-  const found = new Set()
-  const fields = /[,{]\s*["']?([\w$]+)["']?\s*:\s*(["'`])data:image\/png;base64,([A-Za-z0-9+/]+={0,2})\2/g
-  for (const [,key,,payload] of source.matchAll(fields)) {
-    if (!heroTextures.has(key)) continue
-    const label = name+' '+key
-    assert(!found.has(key), label+' 重复')
-    const bytes = Buffer.from(payload,'base64')
-    assert(payload.length%4===0 && bytes.length>=45 && bytes.toString('hex',0,8)==='89504e470d0a1a0a', label+' 不是 PNG')
-    assert(bytes.toString('ascii',12,16)==='IHDR' && bytes.readUInt32BE(16) && bytes.readUInt32BE(20), label+' 的 PNG 尺寸无效')
-    let pixels = false, end = false
-    for (let p=8; p+12<=bytes.length;) {
-      const type = bytes.toString('ascii',p+4,p+8)
-      const checksum = p + 8 + bytes.readUInt32BE(p)
-      assert(checksum+4<=bytes.length && crc32(bytes.subarray(p+4,checksum))===bytes.readUInt32BE(checksum),
-        label+' 的 PNG 数据损坏')
-      p = checksum+4
-      if (type==='IDAT') pixels = true
-      if (type==='IEND') { end = p===bytes.length; break }
-    }
-    assert(pixels && end, label+' 的 PNG 不完整')
-    found.add(key)
-  }
-  const required = new Set(['combat'])
-  for (const [,key] of source.matchAll(/[,{]\s*["']?([\w$]+)["']?\s*:/g))
-    if (heroTextures.has(key)) required.add(key)
-  for (const key of required) assert(found.has(key), name+' 缺少有效的内嵌 PNG '+key)
-  heroArt.set(name, [...found])
+  const match=/^HERO_ART\.(\w+)="data:image\/webp;base64,([A-Za-z0-9+/]+={0,2})"\s*$/.exec(source)
+  assert(match && heroTextures.has(match[1]) && posix.basename(name)===`hero-art-${match[1]}.js`, name+' 贴图声明无效')
+  const [,key,data]=match, bytes=Buffer.from(data,'base64')
+  assert(bytes.length>=30 && bytes.toString('ascii',0,4)==='RIFF' && bytes.readUInt32LE(4)===bytes.length-8 &&
+    bytes.toString('ascii',8,16)==='WEBPVP8 ' && 20+(bytes.readUInt32LE(16)+1&~1)===bytes.length &&
+    bytes.toString('hex',23,26)==='9d012a' && (bytes.readUInt16LE(26)&16383) && (bytes.readUInt16LE(28)&16383),
+    name+' 不是完整的 WebP 贴图')
+  const dir=posix.dirname(name), channels=heroArt.get(dir)||[]
+  assert(!channels.includes(key), name+' 重复')
+  heroArt.set(dir,[...channels,key])
 }
 
 // Classic scripts load images relative to the document. Rewrite the packed HTML
@@ -106,10 +88,10 @@ function script(source, name, documentName) {
     return JSON.stringify(inline(documentName, path, 'media'))
   })
   if (packed !== source) parseScript(packed, name)
-  if (posix.basename(name)==='hero-art.js') inspectArt(packed,name)
+  if (posix.basename(name).startsWith('hero-art-')) inspectArt(packed,name)
   // Only the local renderer may load images from the validated HERO_ART module.
   const renderer = posix.join(posix.dirname(name), 'humans.js')
-  const channels = heroArt.get(posix.join(posix.dirname(name),'hero-art.js'))
+  const channels = heroArt.get(posix.dirname(name))
   let checked = packed
   if (channels && name===renderer) {
     // Detect a stale art module even when the renderer assigns img.src via a loop.
@@ -151,9 +133,9 @@ function inline(from, url, kind) {
   if (kind === 'script') {
     const code = script(text(name), name, from)
     mime = 'text/javascript;charset=utf-8'
-    // These large PNGs are already base64. Escape the surrounding JavaScript as
+    // Texture data is already base64. Escape the surrounding JavaScript as
     // a data URL instead of encoding all the pixels a second time. Keep defer.
-    if (heroArt.has(name)) {
+    if (posix.basename(name).startsWith('hero-art-')) {
       const encoded = code.replace(/[^A-Za-z0-9+/=._~-]+/g, s => encodeURIComponent(s).replaceAll("'",'%27'))
       return `data:${mime},${encoded}`
     }
@@ -167,7 +149,7 @@ function inline(from, url, kind) {
   return `data:${mime};base64,${bytes.toString('base64')}${hash}`
 }
 
-function standalone({dir, id, extra}) {
+function standalone({dir, id, extra, atlases}) {
   const index = dir+'/index.html'
   let html = text(index)
   if (!/<meta\s+charset=["']utf-8["']/i.test(html) || !html.includes(`data-id="${id}"`))
@@ -196,6 +178,7 @@ function standalone({dir, id, extra}) {
           return key+quote+inline(index,d??s??u,kind)+quote
         })
     })
+  if (atlases) assert.deepEqual(heroArt.get(dir),atlases.flat(),index+' 贴图批次与登记不符')
   for (const script of ['arcade', ...extra, 'levels', 'game']) {
     if (!files.has(`${dir}/${script}.js`)) throw Error(`${index} 未加载 ${script}.js`)
     if (['three','planck'].includes(script)) read(`${dir}/${script}-LICENSE.txt`)
@@ -219,7 +202,7 @@ function standalone({dir, id, extra}) {
 }
 
 function includeLobby() {
-  const required = ['index.html', 'README.md', 'studio/设计与验收.md', 'studio/试玩观察.md',
+  const required = ['index.html', 'README.md', 'studio/设计与验收.md', 'studio/试玩观察.md','studio/帝国时代建筑与玩法调研.md',
     ...catalog.flatMap(({dir,id}) => [dir+'/README.md', 'studio/art/'+id+'.svg',
       ...(id==='01' ? [dir+'/力学模型.md'] : [])])]
   const weapons = 'studio/武器美术.md'
@@ -390,7 +373,10 @@ async function smokePage(browser, {path, game, single}, software) {
       if (!id) return
       if (document.body.dataset.id!==id || lab.api.level!==1 || !lab.spec.title) throw Error('第二关未正常加载')
       if (webgl && !!lab.api.scene.getContext('webgl2')===software) throw Error('渲染模式与测试不一致')
-      if (art) {
+      if (art && software) {
+        await Humans.ready
+        if (Object.keys(HERO_ART).length) throw Error('兼容模式不应下载 WebGL 贴图')
+      } else if (art) {
         if (typeof Humans==='undefined' || !Humans.ready) throw Error('人物贴图初始化接口缺失')
         let timeout
         try {
@@ -400,7 +386,7 @@ async function smokePage(browser, {path, game, single}, software) {
         } finally { clearTimeout(timeout) }
         for (const key of art) {
           const src = HERO_ART[key]
-          if (!src?.startsWith('data:image/png;base64,')) throw Error('缺少内嵌人物贴图 '+key)
+          if (!src?.startsWith('data:image/webp;base64,')) throw Error('缺少内嵌人物贴图 '+key)
           const image = images.find(img => img.src===src) || new Image()
           if (!image.src) image.src = src
           await image.decode()
@@ -411,7 +397,7 @@ async function smokePage(browser, {path, game, single}, software) {
         }
       }
       lab.advance(12)
-    }, {id:game?.id,webgl:game?.extra.includes('three'),software,art:heroArt.get(game?.dir+'/hero-art.js')})
+    }, {id:game?.id,webgl:game?.extra.includes('three'),software,art:heroArt.get(game?.dir)})
     if (!game) {
       const links = await page.evaluate(() => [...document.links].map(link => link.href.split(/[?#]/)[0]))
       for (const item of catalog)

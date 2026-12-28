@@ -90,12 +90,12 @@
 <body>
 <main>
  <header class="topbar">
-  <div class="brand"><!--LOGO--><div><h1>六号游戏厅</h1><p>6 款游戏　127 个手工关　无尽挑战</p></div></div>
+  <div class="brand"><!--LOGO--><div><h1>六号游戏厅</h1><p>6 款游戏　144 个手工关　无尽挑战</p></div></div>
   <nav aria-label="资料和游戏"><a href="./抖音小游戏广告图鉴.html">广告玩法图鉴</a><a href="./六款小游戏-离线合集.zip" download>下载离线合集 ↓</a></nav>
   <span class="tagline">游戏实机画面</span>
  </header>
  <section class="shelf" aria-label="实机录像与试玩"><!--CARDS--></section>
- <footer>点画面观看录像，点黄色按钮直接试玩。录像由浏览器按操作脚本回放，画面包含触点和操作提示。<br>每款都能离线打开。进度保存在当前浏览器，请保留单文件版和视频的相对位置。</footer>
+ <footer>点画面观看录像，点黄色按钮直接试玩。录像由浏览器按操作脚本回放，点章节可跳到对应操作。<br>每款都能离线打开。进度保存在当前浏览器，请保留预览、单文件版和视频的相对位置。</footer>
 </main>
 <dialog aria-labelledby="name" closedby="any">
  <div class="inside">
@@ -118,6 +118,12 @@ const player=find('video'),modal=find('dialog'),list=find('.chapters'),launch=fi
 let game,active=-1,version=0
 const clock=t=>String(Math.floor(t/60)).padStart(2,'0')+':'+String(Math.floor(t)%60).padStart(2,'0')
 const tab=(article,scene)=>article.entry+'?'+(typeof scene==='number'?'level='+scene:scene)
+// Keep the downloadable player usable next to the standalone files.
+// On Pages send all play links to the progressive game entry points.
+if(/^https?:$/.test(location.protocol))for(const [i,item] of games.entries()){
+ item.entry=item.site
+ find('[data-game="'+i+'"] .actions a').href=tab(item,item.start)
+}
 function locate(time){
  let index=0
  for(let i=1;i<game.chapters.length;i++)if(game.chapters[i][0]<=time+.015)index=i

@@ -332,7 +332,7 @@ const FrostPowder=(()=>{
    c.restore()
  }
  const indexAt=(x,y)=>clamp(Math.round((y+H/2)*R),0,Q-1)*P+clamp(Math.round((x+W/2)*R),0,P-1)
- // Small pillows, planted in world space. Heat eats into the same group
+ // Uneven crusts, planted in world space. Heat eats into the same group
  // from the inside out. A fresh snowfall rebuilds the sheltered part first.
  function pillows(rnd,mask,pile){
    const a=[]
@@ -349,7 +349,7 @@ const FrostPowder=(()=>{
        const t=TAU*(j+.62*rnd())/count+q*1.425
        const reach=r+14*(rnd()-.5),theta=t+Math.PI/2+.7*(rnd()-.5)
        const x=reach*Math.cos(t),z=reach*Math.sin(t),w=10+13*rnd()
-       const d=w*(.54+.31*rnd()),h=d*(.48+.24*rnd())
+       const d=w*(.36+.25*rnd()),h=d*(.2+.15*rnd())
        drift(x,z,theta,w,d,h)
        for(let n=0;n<4;n++){
          const side=n%2?1:-1
@@ -411,7 +411,8 @@ const FrostPowder=(()=>{
      const ice=p.winter>.6?['#f9fcff','#ccedff','#83b1e5','#546da9']:['#ffffff','#f7fdff','#cae9ff','#739dcb']
      const x=-Math.sin(a.theta)*.38-.32*Math.cos(a.theta)
      const y=.32*Math.sin(a.theta)-.38*Math.cos(a.theta)
-     oval(c,0,0,1,1,rad(c,x,y,1.47,...ice))
+     path(c,[-1,-.17,-.65,-.83,-.12,-.74,.32,-1,.93,-.44,.98,.26,.45,.86,-.18,.76,-.67,.93,-.96,.48],
+       rad(c,x,y,1.47,...ice))
      c.restore()
    }
    c.restore()
@@ -678,19 +679,19 @@ const FrostPowder=(()=>{
    const transform=new T.Matrix4()
    opts.frustumCulled=false;opts.renderOrder=-6
    world.add(opts)
-   // A single instanced mesh forms the rounded, three-dimensional snow
-   // banks. Blue lower facets carry the damp contact shadow of the lip.
-   const dome=new T.SphereGeometry(1,15,8)
+   // Irregular low shelves of refrozen snow along the melt line.
+   const dome=new T.SphereGeometry(1,10,5)
    const points=dome.attributes.position,shades=[],cast=[]
    for(let i=0;i<points.count;i++){
      const x=points.getX(i),y=points.getY(i),z=points.getZ(i)
      const up=smooth((y+.04)/1.04),angle=Math.atan2(z,x)
-     const edge=1+.097*Math.sin(3*angle+.6)+.063*Math.sin(5*angle-.6)
+     const edge=1+.21*Math.sin(3*angle+.6)+.14*Math.sin(5*angle-.6)
      const k=1+(edge-1)*(1-up)
-     points.setXYZ(i,x*k+.1*y,.92*y+.13*x+.05*Math.cos(5*z)*x,z*k+.09*y)
-     shades.push(.32+.47*up,.53+.31*up,.78+.11*up)
+     points.setXYZ(i,x*k+.2*y,.7*y+.16*x+.12*Math.cos(5*z)*x,z*k+.15*y)
+     shades.push(.27+.31*up,.37+.29*up,.44+.26*up)
      cast.push(smooth((z+.05)/1.04))
    }
+   dome.computeVertexNormals()
    const tint=new T.Float32BufferAttribute(shades,3)
    dome.setAttribute('color',tint)
    // Draw after the transparent terrain so its relief cannot cut into a dome.

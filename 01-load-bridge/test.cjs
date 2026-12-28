@@ -228,7 +228,13 @@ function migration(){
   const once=JSON.stringify(old)
   workshop.migrate(old)
   assert.equal(JSON.stringify(old),once,'旧存档迁移不能反复偏移关号')
-  console.log('01 旧 15 关存档迁移与重复打开通过')
+  const previous={bridgeCount:23,records:{22:{stars:3},23:{stars:1},64:{stars:2}},current:23,campaign:22}
+  workshop.migrate(previous)
+  workshop.migrate(previous)
+  assert.equal(previous.current,levels.length)
+  assert.equal(previous.campaign,22)
+  assert.deepEqual(previous.records,{22:{stars:3},[levels.length]:{stars:1},[levels.length+41]:{stars:2}})
+  console.log('01 旧 15 关、23 关存档迁移与重复打开通过')
 }
 
 function joints(){
@@ -421,7 +427,15 @@ function analyze(count,flowCount){
     if(n)signatures.add(JSON.stringify([l.solution,l.start,l.vehicles,l.road,l.ground,l.rows,l.mode,l.gap]))
     if(!n&&process.argv.includes('--detail'))console.log(name,`${p.cost}/${l.goal} · ${(100*p.peak).toFixed(2)}%`,p.cause)
   }
-  assert.ok(levels.length>=23,'缺少地形与拱桥章节')
+  assert.ok(levels.length>=40,'缺少设计课章节')
+  for(const l of levels.slice(23,40)){
+    assert.ok(l.design?.length===3&&l.design.every(s=>s.length),l.title+' 缺少设计课')
+    assert.ok(l.budget<=l.goal*1.13,l.title+' 设计课预算过于宽松')
+    for(const [a,b,m] of l.steps||[]){
+      if(l.ground&&m==='rope')assert.ok(l.solution.some(([p,,t])=>t==='post'&&point(p,a))&&T.onRoad(l,b),
+        l.title+' 斜索没有接到拱肋和路面节点')
+    }
+  }
   levels.forEach(l=>verify(l,0))
   assert.ok(kinds.uphill&&kinds.downhill&&kinds.arch&&kinds.pier&&kinds.multiArch,'缺少上坡、下坡、拱桥或桥墩示例')
   const samples=new Set([...Array.from({length:Math.max(count,flowCount)},(_,i)=>i+1),...boundary,...big])
@@ -720,7 +734,7 @@ async function inputs(){
       }
       matching(actual,l.solution,label+' 实操与参考图不符')
       maxError=Math.max(maxError,await drive(label,l))
-      if(id===flatCount-1||id===levels.length-1){
+      if(id===flatCount-1||id===22||id===levels.length-1){
         await cmd('next')
         assert.equal(await evaluate(()=>lab.api.level),id+1,'章节顺序错误')
         assert.equal(await evaluate(()=>lab.api.endless),id===levels.length-1?1:0)
@@ -930,6 +944,13 @@ async function trafficInputs({evaluate,clock,click,action,cmd,load,bars,select,d
     }
     const won=await evaluate(()=>lab.end)
     assert.ok(won?.won&&won.stars===3,label+' 验收或达标后失效时没有保留原成绩')
+    if(l.design){
+      const map=await evaluate(()=>{
+        const r=lab.run.trials[0],{frame,ratios,stresses}=r.profile
+        return [frame.p,Math.max(...ratios),frame.t<=r.grade.t,ratios.length,stresses.length]
+      })
+      assert.deepEqual(map,[q.peak,q.peak,true,l.solution.length,l.solution.length],label+' 拉压图未保留验收前的峰值帧')
+    }
     if([0,15,22].includes(id))await review({traffic:true,overloaded:id===22,level:id})
     if(process.argv.includes('--detail'))console.log('Chrome '+label+' ✓ '+q.passed+' 辆达标，同桥 '+q.maxLoaded+' 辆')
   }

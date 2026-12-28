@@ -690,12 +690,96 @@ async function solve(page){
   }
 }
 
+// Hold the actual transport for each group. Hiding the canvas or waiting for
+// all resources before asserting startup would miss the original Pages bug.
+async function testLoading(browser){
+  const page=await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'})
+  const seen=[],delayed=new Map(),host='https://arcade.invalid/batchOfGame/05-arsenal-run/'
+  const faults=[]
+  let armoryRequests=0
+  page.on('pageerror',e=>faults.push(e.message))
+  await page.route(host+'*',async route=>{
+    const file=route.request().url().slice(host.length).split('?')[0]
+    if(!/^[a-z0-9-]+\.(html|css|js)$/i.test(file))return route.abort()
+    const key=file.match(/^hero-art-(\w+)\.js$/)?.[1]
+    if(file==='armory.js'){
+      if(++armoryRequests===1)return route.fulfill({status:404,body:'missing'})
+      await new Promise(resolve=>delayed.set('armory',resolve))
+    }
+    if(key){
+      seen.push(key)
+      if(key==='attireBack')return route.fulfill({status:404,body:'missing'})
+      if(key==='combat'||key==='infected')await new Promise(resolve=>delayed.set(key,resolve))
+    }
+    return route.fulfill({path:fileURLToPath(new URL(file,import.meta.url))})
+  })
+  const waitFor=async key=>{
+    for(let i=0;i<200&&!seen.includes(key);i++)await page.waitForTimeout(25)
+    assert(seen.includes(key),'未请求 '+key)
+  }
+  try{
+    await page.goto(host+'index.html?check',{waitUntil:'domcontentloaded'})
+    await page.waitForFunction(()=>window.lab?.run)
+    await waitFor('combat')
+    assert.deepEqual(seen,['combat'])
+    assert(await page.evaluate(()=>{
+      lab.run.down(216,630)
+      lab.advance(45)
+      return lab.run.state.time>.5&&lab.run.stats().triangles>0&&!HERO_ART.combat
+    }),'首批贴图尚未到达时应可操作并显示角色')
+    delayed.get('combat')()
+    await waitFor('infected')
+    await page.waitForFunction(()=>!!HERO_ART.portrait)
+    assert.deepEqual(seen.slice(1).sort(),['infected','portrait'])
+    // The second group times out. The late response must still be accepted.
+    await waitFor('attire')
+    assert(await page.evaluate(()=>!HERO_ART.infected))
+    delayed.get('infected')()
+    await page.waitForFunction(()=>!!HERO_ART.infected)
+    const initial=await page.evaluate(async()=>{
+      await Humans.ready
+      lab.advance(30)
+      return [lab.run.state.time,Object.keys(HERO_ART).sort()]
+    })
+    assert.deepEqual(seen.slice(3).sort(),['attire','attireBack'])
+    assert.deepEqual(initial[1],['attire','combat','infected','portrait'])
+    assert(initial[0]>1)
+    await page.evaluate(()=>{lab.load(1);lab.advance(30)})
+    assert.equal(seen.length,5,'切关不应重复请求角色贴图')
+    assert.equal(armoryRequests,0,'启动或切关不应加载试射场')
+    const open=page.locator('#sheet [data-cmd=armory]')
+    await page.locator('#pause').click()
+    await open.click()
+    await open.filter({hasText:'重试'}).waitFor()
+    await open.click()
+    await page.locator('#sheet [data-cmd=close]').click()
+    assert.equal(armoryRequests,2)
+    delayed.get('armory')()
+    await page.waitForFunction(()=>typeof Armory!=='undefined')
+    assert.equal(await page.locator('#armory').count(),0,'离开暂停页后不应弹出迟到的试射场')
+    await page.locator('#pause').click()
+    await open.click()
+    await page.locator('#armory[open]').waitFor()
+    assert.equal(armoryRequests,2,'试射场已加载后不应重复请求')
+    assert.deepEqual(faults,[])
+    console.log('首批挂起可战斗、超时与迟到补图、单图 404、切关复用、试射场按需加载和失败重试通过')
+  }finally{
+    for(const resume of delayed.values())resume()
+    await page.close()
+  }
+}
+
 if(process.argv.includes('--battle')){
   const {audit}=await import('./verify-battle.mjs')
   audit(pilot)
   process.exit(0)
 }
 const launch=software=>chromium.launch({channel:'chrome',headless:true,args:software?['--disable-webgl','--disable-webgl2']:process.argv.includes('--swiftshader')?['--enable-unsafe-swiftshader','--use-angle=swiftshader']:[]})
+if(process.argv.includes('--loading')){
+  const browser=await launch(false)
+  try{await testLoading(browser)}finally{await browser.close()}
+  process.exit(0)
+}
 const report={}
 const main=await launch(false)
 try{

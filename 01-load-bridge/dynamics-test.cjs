@@ -629,8 +629,8 @@ if(variants){
   const outcomes={}
   let gestures=0
   function tryGestures(l){
-    const feet=l.ground.map((_,x)=>Truss.floor(l,x)).filter(Boolean)
-    const road=l.road.map((_,x)=>Truss.deck(l,x))
+    const feet=l.ground?l.ground.map((_,x)=>Truss.floor(l,x)).filter(Boolean):l.anchors
+    const road=Array.from({length:l.span+1},(_,x)=>Truss.deck(l,x))
     let bars=l.start.slice()
     function place(instruction){
       const plan=Truss.propose(l,bars,instruction)

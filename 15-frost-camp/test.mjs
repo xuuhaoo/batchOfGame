@@ -20,14 +20,14 @@ let compiled
 
 function loadGame(){
   if(compiled)return compiled
-  const include=['arcade.js','camp.js','levels.js','game.js']
+  const include=['arcade.js','camp.js','defense.js','fishing.js','town.js','levels.js','game.js']
   const files=[...readFileSync(at('index.html'),'utf8').matchAll(/<script[^>]* src=["']\.\/([^"']+)["']/g)]
-    .map(m=>m[1]).filter(f=>include.includes(f))
+    .map(m=>m[1].split(/[?#]/,1)[0]).filter(f=>include.includes(f))
   assert.deepEqual([...files].sort(),[...include].sort(),'入口缺少游戏脚本')
   const code=files.map(f=>readFileSync(at(f),'utf8')).join('\n;\n')
-  // Deliberately compile all four production scripts together. In particular,
+  // Deliberately compile the production scripts together. In particular,
   // next/retry/selection and journey.enter go through the published Game code.
-  compiled=compileFunction(code,['window','document','location','matchMedia','devicePixelRatio','localStorage','FrostView'],
+  compiled=compileFunction(code+'\n;return {FrostTown,FrostDefense,FrostMap}',['window','document','location','matchMedia','devicePixelRatio','localStorage','FrostView'],
     {filename:'15-frost-camp/logic-vm.js'})
   return compiled
 }
@@ -69,8 +69,8 @@ export function headless({data=new Map(),query='',readOnly=false,reduced=true}={
     removeItem:k=>data.delete(k)
   }
   const window=Object.assign(element(),{innerWidth:432,innerHeight:800,document,location,localStorage})
-  const renderer={make:()=>({draw:noop,dispose:noop,webgl:false})}
-  loadGame()(window,document,location,()=>({matches:reduced}),1,localStorage,renderer)
+  const renderer={frame:noop,text:noop,art:()=>null,stamp:()=>false,waterway:noop,make:()=>({draw:noop,dispose:noop,webgl:false})}
+  const rules=loadGame()(window,document,location,()=>({matches:reduced}),1,localStorage,renderer)
   const lab=window.lab, sheet=get('sheet')
   assert.ok(lab?.cfg?.journey,'正式 Game.start 必须注册 FrostJourney')
   function read(key){return JSON.parse(data.get(key)||'null')}
@@ -81,7 +81,7 @@ export function headless({data=new Map(),query='',readOnly=false,reduced=true}={
     sheet.dispatch('click',{target:{closest:()=>({dataset:{[attr]:val}})}})
   }
   return Object.assign(lab,{
-    data,read,command,
+    data,read,command,rules,
     hold:code=>window.dispatch('keydown',{target:get('board'),preventDefault:noop,code}),
     lift:code=>window.dispatch('keyup',{code}),
     stroke(code){this.hold(code);this.lift(code)},
@@ -628,6 +628,128 @@ async function persistence(){
   console.log('刷新、后台、选关、在途旅人、建筑和主动任务、放弃重试、双线隔离通过')
 }
 
+// Isolate each balance rule by varying a single part of the same encounter.
+// The game also runs the unmodified map, journey and input paths below.
+function townChecks(){
+  const lab=headless()
+  const {FrostTown,FrostDefense,FrostMap}=lab.rules
+  assert.equal(new Set(FrostTown.plots.map(p=>p.id)).size,16)
+  const sim=()=>({
+    level:0,elapsed:0,heat:30,spec:{},hero:{load:0},stock:{fish:1,rations:0},
+    daily:{waves:0,waveStart:0,breaches:0,fedUntil:0,saw:0,repairs:0},
+    town:{...lab.state().town},damageFlags:{},wallHp:{...lab.state().wallHp}
+  })
+  const api={toast:noop,sfx:noop}
+  const arena=(lane=1,d=76)=>{
+    const s=sim()
+    FrostTown.create(s,api,()=>6,noop)
+    FrostDefense.start(s)
+    const r=s.raid,u={...r.enemies[0],lane,d,kind:'raider',hp:30,max:30,speed:30,at:0}
+    r.enemies=[u];r.left=1
+    return {s,r,u,step:()=>FrostDefense.step(s,1/60,FrostTown.plots)}
+  }
+  for(const [hp,fort,n] of [[40,0,3],[40,2,5],[80,2,10]]){
+    const {s,u,step}=arena()
+    s.wallHp.east=hp;s.town.wall=fort
+    for(let j=1;j<=n;j++){
+      u.swing=0
+      step()
+      assert.equal(s.wallHp.east,Math.max(0,hp-j*(fort?8:14)))
+      assert.equal(u.d,76,'墙体耐久仍在时敌人穿墙')
+    }
+    step()
+    assert.ok(u.d<76)
+  }
+  for(const open of [true,false]){
+    const {s,u,step}=arena(3,64)
+    s.wallHp.south=40;s.gate=1;s.gateHp=60;s.gateOpen=open
+    step()
+    assert.deepEqual([s.wallHp.south,s.gateHp,u.d],[40,open?60:46,open?63.5:64])
+  }
+  {
+    const {s,u,step,r}=arena(1,77)
+    s.town.arrow=1
+    step()
+    assert.equal(u.hp,30)
+    s.town.watch=2;s.town.forge=2
+    step()
+    assert.ok(Math.abs(u.hp-(30-1.65*1.5))<1e-6)
+    r.cooldown.arrow=5;s.town.frost=1
+    step()
+    const then=u.d
+    step()
+    assert.ok(u.ice>0&&Math.abs(then-u.d-.21)<1e-6,'冰塔未使移速降至 42%')
+  }
+  for(const clustered of [false,true]){
+    const {s,u,step,r}=arena(0,84)
+    s.town.cannon=1
+    const friend={...u,d:clustered?100:165}
+    r.enemies.push(friend);r.left++
+    step()
+    assert.equal(u.hp,26.4)
+    assert.equal(friend.hp,clustered?27.4:30,'炮楼溅射半径异常')
+  }
+  {
+    const {s,u,step,r}=arena(1,120)
+    s.town.trap=2;step()
+    assert.ok(u.stagger>1&&u.hp===27&&r.traps[1]>0)
+    step()
+    assert.equal(u.d,120)
+  }
+  for(const fed of [true,false]){
+    const {s,u,step,r}=arena(0,79)
+    s.town.barracks=2;s.daily.fedUntil=fed?20:0
+    r.guards=[{x:137,y:403,cool:0},{x:137,y:403,cool:5}]
+    step()
+    assert.ok(Math.abs(u.hp-(fed?27.2:28.1))<1e-6)
+  }
+  for(const steal of [true,false]){
+    const {s,u,step}=arena(0,21)
+    s.town.lumber=2;u.loot=steal?.1:.8
+    step()
+    assert.deepEqual([s.daily.breaches,s.heat,s.stock.fish,s.town.lumber],[1,27,steal?0:1,steal?2:0])
+    if(!steal)assert.equal(s.damageFlags.lumber,2)
+  }
+  {
+    const s=sim()
+    const town=FrostTown.create(s,api,()=>6,noop)
+    Object.assign(s.town,{smoke:2,clinic:2,repair:2,lumber:2})
+    town.eat()
+    assert.deepEqual([s.heat,s.stock.fish,s.stock.rations],[48,0,2])
+    town.step(6)
+    assert.equal(s.hero.load,1,'吃饱后伐木场应在六秒内生产一根木材')
+    s.damage('lumber')
+    town.step(14)
+    assert.equal(s.hero.load,1,'被毁建筑仍在工作')
+    town.step(1)
+    assert.equal(s.town.lumber,2,'修理厂应恢复被毁建筑原有等级')
+    town.eat();s.elapsed=20;town.eat()
+    assert.deepEqual([s.heat,s.stock.fish,s.stock.rations],[84,0,0])
+  }
+  for(const [dock,net,frames,count] of [[0,0,115,1],[2,0,115,3],[0,0,90,0],[0,2,90,1]]){
+    const fresh=headless()
+    fresh.stroke('KeyC');fresh.release()
+    const save=fresh.save()
+    Object.assign(save.live.town,{dock,net})
+    fresh.data.set(saveKey,JSON.stringify(save))
+    const game=headless({data:fresh.data})
+    game.stroke('KeyL');game.stroke('Space')
+    game.advance(frames,false)
+    game.stroke('Space')
+    assert.equal(game.state().stock.fish,count,'渔屋产量或网坊时机异常')
+  }
+  tap(lab,lab.spec.tree[2])
+  let crossed=false
+  for(let n=0;n<840&&lab.state().hero.job;n++){
+    lab.advance(1,false)
+    const p=lab.state().hero
+    assert(!FrostMap.inRiver(p),'寻路走入冬河')
+    if(p.y>FrostMap.river.north&&p.y<FrostMap.river.south)crossed=true
+  }
+  assert(crossed&&lab.state().hero.load>0,'无法从北岸过桥到南岸伐木')
+  console.log('过桥、渔获、开饭、受损停产、修复、墙门承载、射程与塔防联动通过')
+}
+
 function movementChecks(){
   function glide(level,frames){
     const lab=headless({query:'level='+level})
@@ -1079,6 +1201,7 @@ async function main(){
   const n=count('--logic',256),length=count('--chain',48)
   const start=performance.now()
   checkGenerator(headless(),n)
+  townChecks()
   await campaign(length)
   await persistence()
   await optionalInvestment()

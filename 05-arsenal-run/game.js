@@ -96,9 +96,12 @@ const BreachPhysics=(()=>{
   const {project}=Causeway
   const {gravity,touch,recoil,impulse}=BreachPhysics
   const health=3,limit=3.47
-  let world
+  let world,armoryLoad
   function create(api,spec,index){
-    if(!world)world=Causeway.create(api.scene)
+    if(!world){
+      world=Causeway.create(api.scene)
+      if(world.actors)Humans.ready.then(api.draw)
+    }
     const random=rng((index+1)*93281)
     const player={radius:.26,x:0,goal:0,key:'car',mod:null,first:null,hp:health,guard:0,pickupGuard:0,
       lean:0,recoil:0,spring:0,springV:0,flash:0,cool:0,side:0,vx:0,heat:0,cycle:1,period:1,eject:0,
@@ -1300,6 +1303,37 @@ const BreachPhysics=(()=>{
     }
     return {
       step,down,move,key,up:release,cancel:release,gunKey:()=>player.key,active:()=>s.started&&!s.ended,
+      pauseOptions(sheet,btn){
+        if(!world.actors)return
+        const entry=document.createElement('div')
+        entry.className='rows'
+        entry.innerHTML=btn('cast','角色图鉴','','levels')+btn('armory','武器试射','blue','bolt')
+        sheet.insertBefore(entry,sheet.querySelector('.quiet'))
+        entry.querySelector('[data-cmd=cast]').onclick=()=>Humans.gallery()
+        const button=entry.querySelector('[data-cmd=armory]')
+        button.onclick=async()=>{
+          if(typeof Armory==='undefined'){
+            button.disabled=true
+            button.textContent='正在加载试射场…'
+            // Multiple visits to the pause menu share an in-flight request.
+            // A late response must not open a gallery over a resumed battle.
+            if(!armoryLoad)armoryLoad=new Promise(resolve=>{
+              const tag=document.importNode(document.getElementById('load-armory').content.firstElementChild,true)
+              tag.onload=tag.onerror=()=>{tag.remove();armoryLoad=null;resolve()}
+              document.head.append(tag)
+            })
+            await armoryLoad
+            if(!button.isConnected||!sheet.open)return
+            button.disabled=false
+            // Disabling the trigger while waiting blurs it. Restore the
+            // native dialog's return focus, including after a failed request.
+            button.focus({preventScroll:true})
+            if(typeof Armory==='undefined'){button.textContent='重试加载试射场';return}
+            button.innerHTML=api.icon('bolt')+'武器试射'
+          }
+          Armory.open(api.sfx,player.key)
+        }
+      },
       after(dt){animate(dt);s.time+=dt},
       hint(){api.toast(spec.hint,3.6,161)},
       draw(c,time){BreachArt.draw(world,c,s,s.started?s.time:s.reduced?0:time)},

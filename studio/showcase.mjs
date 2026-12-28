@@ -1,5 +1,6 @@
 // Optional press sheet and chapter player for the locally recorded examples.
 // Run after package.mjs, with the six recordings in output/.
+import {execFileSync} from 'node:child_process'
 import {chromium} from 'playwright'
 import {writeFileSync,readFileSync,existsSync,mkdirSync} from 'node:fs'
 import {fileURLToPath,pathToFileURL} from 'node:url'
@@ -9,9 +10,10 @@ import catalog from './catalog.mjs'
 const studio=fileURLToPath(new URL('.',import.meta.url))
 const out=resolve(studio,'../output'),work=join(studio,'.work','gallery')
 mkdirSync(work,{recursive:true})
+mkdirSync(join(out,'预览'),{recursive:true})
 const logo=readFileSync(join(studio,'..','index.html'),'utf8').match(/<svg class="logo"[\s\S]*?<\/svg>/)[0]
 const cuts=[
- ['连续车流',1686,23,23,'三跨拱桥能撑住几辆重车？',[
+ ['连续车流',1686,40,23,'三跨拱桥能撑住几辆重车？',[
    [0,'架起第一座拱桥','第 16 关，单辆 9 吨卡车驶过下坡。',16],
    [11.7,'同一座桥，改放连续车流','不同重量的卡车接连驶上桥面。',16],
    [34.5,'从桥墩修到三跨拱桥','在不同高度的岩台立墩，连起三道拱。',23],
@@ -20,13 +22,13 @@ const cuts=[
    [77.3,'回到超载时刻','拖动时间轴，定位桥墩弯曲超限的位置。',23],
    [84.4,'拉开车距再比较','前十辆车逐辆过桥，受力峰值从 88.5% 降到 66.3%。',23]
  ]],
- ['画路实机',1248,20,20,'在两把锯之间画出落脚点',[
-   [0,'锯断后，拖高路面','保留原来的线，抬起拐点，避开锯片。',6],
-   [11,'逐点铺出凹形路','压低车身轨迹，穿过上方的障碍。',7],
-   [18.6,'绕过升降齿轮','第 14 关，用两段坡绕开运动中的锯片。',14],
-   [25.8,'慢放看双轮腾空','陡坡加速，飞越缺口，落在下一段路面上。',18],
-   [36.4,'极光下绕过双锯','在上下两排锯片之间留出安全通道。',20],
-   [43.8,'无尽第 65 局','经过两个山峰，吃到两枚金币。','endless=65']
+ ['画路实机',947,20,20,'同一段平路，什么时候该收油？',[
+   [0,'看车轮平顺上桥','平铺墨线，观察两端贴合岸面后的悬挂起伏。',1],
+   [5.4,'全程加速会冲出去','连续打开八段加速，速度超过终点限速。',1],
+   [11.6,'两段制动让车停在桥上','打头两段都用红色减速带，车轮失去动力。',1],
+   [17.47,'先加速，留出刹车距离','开头两段加速，第五、第六段减速，安全抵达。',1],
+   [23.6,'下坡兜风','下坡时提前制动，留意仪表上的限速。',3],
+   [28.6,'在两把锯之间画出落脚点','起伏的路面穿过双锯，平稳落到岸上。',20]
  ]],
  ['蜂群攻防',587,20,1,'蜂群会钻缝，也会掀开挡板',[
    [0,'蜂巢下留了一道缝','蜜蜂从缺口飞出，绕向小狗。',1],
@@ -49,19 +51,20 @@ const cuts=[
    [25.5,'四叶风车','让板围绕剩余螺丝旋转，露出下一处空位。',7],
    [34.6,'解开钻石锁','七颗螺丝逐个移开，放出箱子里的小猫。',15]
  ]],
- ['营地成长',2954,12,'mode=campaign','让一座营地度过十二个雪夜',[
-   [0,'观察降温和融雪','采集木材。加速观察积雪回填，再给炉子添柴。','mode=campaign'],
-   [18.2,'第二夜，搭暖屋煮热汤','在同一座营地搭暖屋，接回第二位伙伴。',2],
-   [48.6,'第三夜，工坊与雪橇','工坊造雪橇，主炉升到二级，营地继续扩展。',3],
-   [87.6,'第十二夜的同一座营地','跳到同一存档的第十二夜，查看扩建后的全图。',12],
-   [94,'把炉子升到五级','收集木材，升级主炉，再去工坊加工。',12]
+ ['营地成长',37,12,'mode=campaign','冬河捕鱼，修城建塔守护炉火',[
+   [0,'伐木备料','点左侧的松树，采够四根木材。',1],
+   [3.93,'冬河捕鱼','浅水抛竿，鱼咬钩后在绿色区间收线。',1],
+   [7.73,'外城开饭与建塔','开饭补热，拿两根木材建箭楼。',1],
+   [11.6,'修筑两面围墙','打开工事，选择西墙和南墙，挡住破坏者。',1],
+   [14.4,'迎战第一波','箭楼自动射击，点靠近炉子的敌人协防。',1],
+   [31.73,'长夜尽头','在第十二夜切换全图，查看扩张后的雪城与城务。',12]
  ]]
 ]
 const games=cuts.map(([name,frame,count,start,tag,chapters],i)=>{
- const {id,title}=catalog[i]
+ const {id,title,dir}=catalog[i]
  const entry='./单文件版/'+id+'-'+title+'.html',film='./'+title+'-'+name+'.mp4'
  for(const file of [entry,film])assert(existsSync(join(out,file)),file)
- return {id,title,entry,film,tag,start,count,chapters,frame}
+ return {id,title,entry,site:'../'+dir+'/index.html',film,tag,start,count,chapters,frame}
 })
 const gallery=join(out,'实机与试玩.html')
 const browser=await chromium.launch({channel:'chrome',headless:true})
@@ -84,12 +87,15 @@ try{
      const v=document.querySelector('video')
      await new Promise((res,rej)=>{v.onloadeddata=res;v.onerror=()=>rej(Error(v.error?.message||'load'));v.src=url})
      await new Promise((res,rej)=>{v.onseeked=res;v.onerror=rej;v.currentTime=(frame+.25)/30})
-     if(v.videoWidth!==864||v.videoHeight!==1600)throw Error('Unexpected resolution')
+     if(v.videoWidth<648||v.videoWidth*800!==v.videoHeight*432)throw Error('Unexpected resolution')
      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))
      return v.duration
    },{url,frame})
    assert(g.duration>g.chapters.at(-1)[0]&&g.duration>frame/30)
-   const shot=await p.locator('video').screenshot({type:'jpeg',quality:95,path:join(work,id+'.jpg')})
+   const shot=join(work,id+'.png')
+   await p.locator('video').screenshot({path:shot})
+   const cover='./预览/'+id+'.webp'
+   execFileSync('cwebp',['-quiet','-q','81','-resize','648','1200',shot,'-o',join(out,cover)])
    const track='WEBVTT\n\n'+g.chapters.map(([t,,caption],j)=>{
      const stamp=n=>new Date(n*1000).toISOString().slice(11,23)
      const end=Math.min(t+4.5,(g.chapters[j+1]?.[0]??g.duration)-.05)
@@ -101,7 +107,7 @@ try{
      <header><h2><span>${id}</span>${title}</h2><b>${count} 关</b></header>
      <p>${tag}</p>
      <button class="poster" type="button" data-show aria-haspopup="dialog" aria-label="观看${title}实机，时长 ${tv}">
-       <img alt="${title}游戏画面" width="432" height="800" src="data:image/jpeg;base64,${shot.toString('base64')}" ${i>2?'loading="lazy"':i===0?'fetchpriority="high"':''}>
+       <img alt="${title}游戏画面" width="432" height="800" src="${cover}" ${i>2?'loading="lazy"':i===0?'fetchpriority="high"':''}>
      </button>
      <div class="actions"><button type="button" aria-haspopup="dialog" data-show aria-label="观看${title}实机"><span aria-hidden="true">▶</span> 实机 <small>${tv}</small></button>
      <a href="${link(g,g.start)}">${i===5?'继续守夜':i===0?'试第 23 关':'玩第 '+g.start+' 关'} <span aria-hidden="true">↗</span></a></div>

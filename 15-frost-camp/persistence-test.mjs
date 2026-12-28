@@ -35,7 +35,7 @@ function publish() {
   report.seconds = round((Date.now()-started)/1000)
   report.ok = report.results.length===modes.length && report.results.every(r=>r.ok)
   writeFileSync(join(output,'report.json'),JSON.stringify(report,null,2)+'\n')
-  const lines=['# 雪原守夜人 · Chrome 存档与交互回归','',
+  const lines=['# 长冬炉城 · Chrome 存档与交互回归','',
     '浏览器以离线模式从本机打开游戏。按键、鼠标、触摸、按钮由 Playwright 驱动，长时间守夜使用游戏的固定步长快进。各渲染模式有独立的临时用户目录。','',
     '| 渲染模式 | 结果 | 浏览器启动 | 通关 | 截图 | 时间 |','| --- | --- | ---: | ---: | ---: | ---: |']
   for(const r of report.results) lines.push('| '+modeName(r)+' | '+(r.ok?'通过':r.finished?'失败':'运行中')+' | '+r.launches+' | '+r.wins.length+' | '+r.shots.length+' | '+r.seconds+' s |')
@@ -60,6 +60,7 @@ function publish() {
 // poses and particles are allowed to reset after a reload.
 function durable(s) {
   return {rank:s.rank,heat:round(s.heat),thaw:round(s.thaw),load:s.hero.load,stock:s.stock,stored:s.stored,
+    town:s.town,damageFlags:s.damageFlags,walls:s.walls,wallHp:s.wallHp,gate:s.gate,gateHp:s.gateHp,gateOpen:s.gateOpen,raid:s.raid,
     building:{...s.building},trees:s.trees,daily:s.daily,seconds:round(s.seconds),residents:s.residents,
     treeGrowth:s.treeGrowth.map(round),roster:s.roster,helped:s.helped,crew:s.crew,
     home:s.home,rescued:s.rescued,fed:s.fed,woodcut:s.woodcut,guests:s.guests}
@@ -448,7 +449,7 @@ async function exercise(mode) {
       const map=await inspect()
       assert(map.map,'点击全图没有打开地图')
       const c=map.camera
-      assert(c.zoom>0&&Number.isFinite(c.zoom),'地图缩放无效')
+      assert(c.zoom>0&&c.zoom<before.camera.zoom&&before.camera.zoom<1,'全图视野没有覆盖广角跟随视野')
       for(const point of [...cfg.tree,...cfg.build,...cfg.guest]){
         const x=216+(point[0]-c.x)*c.zoom,y=400+(point[1]-c.y)*c.zoom
         assert(x>=0&&x<432&&y>145&&y<710,'地图中有目标超出可点击范围 '+[x,y].map(round))
@@ -484,6 +485,131 @@ async function exercise(mode) {
     sameSave(start,s,'首次重玩没有回到起点')
     assert(Number.isFinite(s.thaw)&&s.camera,'缺少积雪或相机状态')
     log('真实时钟下方向键可走动，暂停冻结时间，继续后正常推进，R 重玩回到起点')
+  }
+  const testCityHall=async ()=>{
+    phase='城务厅、居民派工与当夜存档'
+    const main=await inspect()
+    await choose(2)
+    const start=await inspect()
+    assert(start.journey.replay&&start.crew===2&&start.building.hut,'第三夜练习缺少两位居民或暖屋')
+    await boardPoint([365,135])
+    await press('#city [data-slot="shift0"][data-value="1"]',true)
+    const planned=await inspect()
+    assert(planned.daily.shift0===1&&!planned.started,'动身前派工应当保留暂停状态')
+    await page.reload()
+    await expected(2)
+    await savePoint(planned,'动身前刷新保留备料岗位')
+    await key('c')
+    await advance(60)
+    const before=await inspect()
+    assert(before.seconds>0&&before.heat<start.heat,'守夜未启动')
+    await key('n')
+    await page.locator('#sheet[open] #city').waitFor()
+    await advance(120)
+    sameSave(before,await inspect(),'城务厅打开期间守夜仍在推进')
+    assert.equal(await page.locator('#city [data-slot="shift0"][aria-pressed="true"]').getAttribute('data-value'),'1')
+    for(const [slot,value] of [['shift1',2],['boost',1]]){
+      const button='#city [data-slot="'+slot+'"][data-value="'+value+'"]'
+      await press(button,true)
+      assert.equal(await page.locator(button).getAttribute('aria-pressed'),'true',slot+' 选中状态不符')
+    }
+    const assigned=await inspect()
+    assert.deepEqual([assigned.daily.shift0,assigned.daily.shift1,assigned.daily.boost],[1,2,true])
+    assert(Math.abs(assigned.rate/before.rate-1.4)<1e-6,'鼓风散热增幅不符')
+    await capture('city','城务厅 · 鼓风、备料和伙房')
+    await page.locator('#city [data-order]').filter({hasText:'采集'}).first().tap()
+    assert.equal((await inspect()).hero.job,'tree','目标缺木时未自动前往松树')
+    await advance(60)
+    assert(assigned.heat-(await inspect()).heat>start.heat-before.heat,'鼓风没有实际增加耗热')
+    const cut=await settle()
+    assert(cut.woodcut>0,'自动采集未砍下木材')
+    await page.reload()
+    await expected(2)
+    await savePoint(cut,'刷新保留城务厅派工与鼓风')
+    await key('c')
+    await advance(900)
+    const {daily,hero,stock}=await inspect()
+    assert(daily.timber>0&&hero.load===start.hero.load+cut.woodcut+daily.timber,'备料没有送入背包')
+    assert(daily.meals>0&&stock.soup===start.stock.soup+daily.meals&&daily.fulfilled,'伙房没有送汤或完成当夜委托')
+    phase='冬河捕鱼、库存继承与外城开饭'
+    await target([215,572],true,false)
+    assert.equal((await inspect()).area,'lake','点河面没有进入捕鱼')
+    await key('Space')
+    await advance(115)
+    await capture('bite','冬河 · 浅水咬钩，张力进入绿区')
+    await key('Space')
+    const caught=await inspect()
+    assert.equal(caught.stock.fish,stock.fish+1,'浅水收线没有增加一条鲜鱼')
+    assert.equal(caught.daily.caught,daily.caught+1,'当夜渔获没有按实际入库量登记')
+    await key('x')
+    await page.reload()
+    await expected(2)
+    await savePoint(caught,'捕鱼后刷新保留渔获')
+    await key('t')
+    await action('eat',true)
+    const fed=await inspect()
+    assert.equal(fed.stock.fish,stock.fish,'开饭未消耗一条鲜鱼')
+    assert(fed.heat>caught.heat&&fed.daily.fedUntil>fed.seconds,'开饭后没有回温或获得饱腹时间')
+    await capture('eat','外城 · 开饭后提升炉温并进入饱腹状态')
+    phase='南墙、城门、守城和中途刷新'
+    const fort=async id=>{
+      await action('walls',true)
+      await press('#works [data-part="'+id+'"]',true)
+    }
+    if(fed.hero.load<5){
+      await key('x')
+      await target((await spec()).tree[1])
+      await settle()
+      await key('t')
+    }
+    await fort('south')
+    await fort('gate')
+    await fort('toggle')
+    const open=await inspect()
+    assert(open.gateOpen&&open.gateHp===60&&open.wallHp.south===40,'城门建造或开启失败')
+    await page.reload()
+    await expected(2)
+    await savePoint(open,'开门后刷新保留工事和开关状态')
+    await key('t')
+    await fort('toggle')
+    await fort('south')
+    const shut=await inspect()
+    assert(!shut.gateOpen&&shut.walls.south===2&&shut.wallHp.south===80,'关门或石墙升级未生效')
+    if(shut.hero.load<2){
+      await key('x')
+      await target((await spec()).tree[2])
+      await settle()
+      await key('t')
+    }
+    await boardPoint([62,309])
+    await press('#sheet [data-build]',true)
+    assert.equal((await inspect()).town.arrow,1,'未能建造箭楼')
+    await key('x')
+    await action('feed')
+    await settle()
+    await action('feed')
+    await settle()
+    await key('t')
+    await action('wave',true)
+    await advance(120)
+    await capture('siege','南墙、城门和箭楼 · 遭遇破坏者')
+    const siege=await inspect()
+    assert(siege.raid&&siege.raid.age>1,'迎战没有触发围攻')
+    await page.reload()
+    await expected(2)
+    await savePoint(siege,'围攻中途刷新保留敌人、生命值和城防')
+    await key('t')
+    await advance(1450)
+    const after=await inspect()
+    assert(!after.raid&&after.daily.waves===1,'恢复存档后围攻未能正常结算')
+    await key('x')
+    await key('r')
+    sameSave(start,await inspect(),'重玩没有清除派工和委托进度')
+    await returnToMain(0)
+    sameSave(main,await inspect(),'派工练习影响了主线')
+    log('城务厅暂停、鼓风增加散热、缺木自动采集、刷新后居民继续送木送汤、重玩恢复默认岗位')
+    log('点冬河抛竿收鱼，刷新后带鱼到外城开饭，扣除库存、恢复炉温并获得饱腹时间')
+    log('触摸建南墙和城门、开关城门、升级石墙、建箭楼、围攻中途读档并结算')
   }
   const testWeather=async ()=>{
     phase='炉边融雪与覆雪'
@@ -599,9 +725,9 @@ async function exercise(mode) {
     log('练习早期和未来关卡均保留主线，重玩回退至本关起点且保留上一关成果')
   }
   const mapShortcuts=async start=>{
-    await boardPoint([150,134])
+    await action('map',true)
     await advance(36)
-    assert((await inspect()).map,'点击任务栏未进入全图')
+    assert((await inspect()).map,'点击全图未打开地图')
     await boardPoint([216,650])
     await advance(78)
     assert.equal((await inspect()).panel,'mill','地图中的工坊快捷入口失效')
@@ -733,6 +859,7 @@ async function exercise(mode) {
   try {
     play=(await import('./test.mjs')).play
     await testLiveness()
+    await testCityHall()
     await testWeather()
     await testSave()
     await consecutiveNights()

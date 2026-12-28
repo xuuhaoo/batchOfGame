@@ -2,22 +2,57 @@
    Each vertex blends two joints. A floating-point palette supplies the articulated
    transforms of every actor in a single instanced draw for each outfit. */
 'use strict'
+const HERO_ART={}
 const Humans = (()=>{
  const T=THREE,PI=Math.PI,TAU=PI*2,BONES=18,NROW=BONES*3+1,clamp=(x,a,b)=>Math.max(a,Math.min(b,x))
- const textures={},loaded={value:0}
- const ready=Promise.all(['portrait','combat','infected','attire','attireBack'].map(key=>new Promise((resolve,reject)=>{
-   const img=new Image()
-   textures[key]={value:null}
-   img.onload=()=>{
-      const tex=new T.CanvasTexture(img)
-      tex.flipY=false;tex.colorSpace=T.SRGBColorSpace
-      tex.anisotropy=4
-      textures[key].value=tex
-      resolve()
+ // Materials created before the optional atlas arrives share these uniforms.
+ const channels=['portrait','combat','infected','attire','attireBack']
+ const textures=Object.fromEntries(channels.map(key=>[key,{value:null}]))
+ // Each material becomes usable as soon as both of its faces are available.
+ // A missing enemy outfit must never hide a loaded player skin.
+ const loaded={value:new Float32Array(4)}
+ const atlases=document.getElementById('atlases')
+ let loading
+ function loadArt(){
+   if(loading)return loading
+   const groups=[]
+   for(const tag of atlases?.content.querySelectorAll('script')||[]){
+     const {batch}=tag.dataset
+     ;(groups[batch]??=[]).push(tag)
    }
-   img.onerror=()=>reject(Error('无法加载角色贴图 '+key))
-   img.src=HERO_ART[key]
- }))).then(()=>{loaded.value=1})
+   function load(tag){
+     return new Promise(resolve=>{
+       const script=document.importNode(tag,true),key=tag.dataset.atlas
+       // Let the next batch proceed on a stalled connection. A late response
+       // still upgrades existing materials and refreshes a paused preview.
+       const timer=setTimeout(resolve,3500)
+       const finish=()=>{clearTimeout(timer);script.remove();resolve()}
+       script.onerror=finish
+       script.onload=()=>{
+         const img=new Image()
+         img.onerror=finish
+         img.onload=()=>{
+           const tex=new T.CanvasTexture(img)
+           tex.flipY=false;tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=4
+           textures[key].value=tex
+           const {combat,portrait,infected,attire,attireBack}=textures
+           loaded.value.set([!!combat.value,!!(portrait.value&&combat.value),!!infected.value,!!(attire.value&&attireBack.value)])
+           atlases.dispatchEvent(new Event('change'))
+           finish()
+         }
+         if(HERO_ART[key])img.src=HERO_ART[key]
+         else finish()
+       }
+       document.head.append(script)
+     })
+   }
+   loading=(async()=>{
+     // Wait until the first render has submitted a frame before requesting art.
+     await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)))
+     for(const group of groups)await Promise.all(group.map(load))
+   })()
+   return loading
+ }
 
  const colors=new Map()
  const tone=h=>{if(!colors.has(h))colors.set(h,new T.Color(h));return colors.get(h)}
@@ -549,7 +584,7 @@ const Humans = (()=>{
  uniform sampler2D infected;
  uniform sampler2D attire;
  uniform sampler2D attireBack;
- uniform float loaded;
+ uniform vec4 loaded;
  uniform float isClose;
  uniform vec3 keyDir;
  float hash21(vec2 p){
@@ -595,7 +630,8 @@ const Humans = (()=>{
    float texels=smoothstep(0.,1.,min(1.,.018/(.002+length(fwidth(uv)))));
    cloth*=1.+(dust-.5)*.11*texels;
    float ao=clamp(1.-.23*exp(-abs(vLocal.y-1.054)*31.)-.21*exp(-abs(vLocal.y-1.592)*23.)-.35*max(0.,1.-vLocal.y*5.),.5,1.);
-   if(vArtMat.x>.5&&loaded>.5){
+   float available=vArtMat.x<1.5?loaded.x:vArtMat.x<2.5?loaded.y:vArtMat.x<3.5?loaded.z:loaded.w;
+   if(vArtMat.x>.5&&available>.5){
      vec3 front,back;
      if(vArtMat.x<1.5){
        front=texture2D(combat,vArtUV.xy).rgb;back=texture2D(combat,vArtUV.zw).rgb;
@@ -637,6 +673,8 @@ const Humans = (()=>{
  `
 
  function create(scene,options={}){
+   loadArt()
+   if(options.invalidate)atlases?.addEventListener('change',options.invalidate)
    const lists=new Map(),crowd=!!options.crowd,close=!!options.close
    const rack=typeof Weapons==='undefined'?null:Weapons.create(scene,options)
    function init(m,max){
@@ -665,6 +703,7 @@ const Humans = (()=>{
      if(slot.mesh.visible)slot.texture.needsUpdate=true
    }}
    const dispose=()=>{
+     if(options.invalidate)atlases?.removeEventListener('change',options.invalidate)
      rack?.dispose()
      for(const slot of lists.values()){
       scene.remove(slot.mesh);slot.texture.dispose();slot.mesh.material.dispose();slot.mesh.dispose()
@@ -799,12 +838,16 @@ const Humans = (()=>{
       if(e.code==='ArrowUp'||e.code==='ArrowDown'){e.preventDefault();spin+=e.code==='ArrowUp'?.29:-.29;dirty=true}
    }
    const invalidate=()=>{dirty=true}
+   atlases?.addEventListener('change',invalidate)
    window.addEventListener('resize',invalidate)
    panel.onclose=()=>{
+     atlases?.removeEventListener('change',invalidate)
      cancelAnimationFrame(frame);window.removeEventListener('resize',invalidate)
      stage.dispose();renderer.dispose();renderer.forceContextLoss();panel.remove()
    }
    info();panel.showModal();render(performance.now())
  }
- return {create,gallery,ready}
+ // Canvas-only play never creates a 3D actor. Observing readiness must not
+ // start an otherwise unused download on those devices.
+ return {create,gallery,get ready(){return loading||Promise.resolve()}}
 })()
