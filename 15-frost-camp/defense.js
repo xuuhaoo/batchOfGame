@@ -48,6 +48,17 @@ const FrostDefense=(()=>{
     const military=(side)=>s.units.filter(u=>alive(u)&&u.side===side&&!u.boat&&soldier(u))
     const available=u=>alive(u)&&!u.side&&soldier(u)&&u.stance<2&&!u.alert&&!u.job&&!u.focus&&!u.response&&!u.commands?.length&&!(u.holdUntil>s.time)
     const vision=[new Uint8Array(map.w*map.h),new Uint8Array(map.w*map.h)]
+    function steering(u){
+      const role=units[u.type].role
+      const rate=u.boat?4.7:role==='rider'?9.3:role==='siege'||u.type==='gunner'||u.type==='trader'?5.7:0
+      if(!rate)return
+      u.turnRate=rate
+      if(!Number.isFinite(u.heading)){
+        const tangent=u.boat?Math.atan(map.river(u.x+.5)-map.river(u.x-.5)):0
+        u.heading=tangent+(u.face===-1?Math.PI:0)
+      }
+    }
+    for(const u of s.units)steering(u)
     if(!s.explored)s.explored=Array(map.w*map.h).fill(0)
     const seen=a=>!!s.explored[map.index(a.x,a.y)]
     const visible=(a,side=0)=>a.side===side||!!vision[side][map.index(a.x,a.y)]
@@ -89,6 +100,7 @@ const FrostDefense=(()=>{
       const u={id:s.next++,type,side,x:pt.x,y:pt.y,max,hp:max,speed:d.speed,boat,face:side?-1:1,stance:0,
         target:0,focus:0,job:type==='trader'?'trade':type==='boat'?'gather':null,load:0,inside:0,alert:false,todo:[],work:0,
         cool:0,flash:0,shot:0,rest:0,slow:0,look:0,charge:0,braced:0,home:{x:pt.x,y:pt.y},walking:false}
+      steering(u)
       s.units.push(u)
       return u
     }
@@ -145,7 +157,7 @@ const FrostDefense=(()=>{
       const angle=Math.atan2(p.y-ay,p.x-ax),co=Math.cos(angle),si=Math.sin(angle)
       for(let i=0;i<n;i++){
         const u=squad[i]
-        if(append&&u.job&&job!=='stop'){
+        if(append&&(u.job||u.commands?.length)&&job!=='stop'){
           u.commands=u.commands||[]
           if(u.commands.length<32)u.commands.push({x:p.x,y:p.y,id:p.id||0,job,formation})
           continue
@@ -292,6 +304,22 @@ const FrostDefense=(()=>{
     // A ceasefire covers the southern bank, bridges and fishing channel.
     // Northern defenders can still respond on their own land.
     const protectedTarget=v=>!v.side&&s.ai.truce>s.time&&(v.boat||v.y>=map.river(v.x)-2.06)
+    function engage(u,b,dt){
+      const d=units[u.type]
+      if(u.turnRate){
+        // Turning, deploying and loading can overlap. The same clock drives
+        // the weapon pose and the actual strike, including the first one.
+        const aligned=map.turn(u,b.x-u.x,b.y-u.y,dt)
+        if(u.aim?.target!==b.id)u.aim={target:b.id,ready:s.time+Math.max(.268,u.cool,u.type==='gunner'?1.2-u.braced:0)}
+        u.aim.at=s.time
+        if(aligned<.999)u.aim.ready=Math.max(u.aim.ready,s.time+2*dt)
+        if(s.time+.0001<u.aim.ready)return
+      }
+      if(u.cool>0||u.type==='gunner'&&u.braced<1.2)return
+      shoot(u,b)
+      u.cool=d.cool*(d.role==='gun'&&f(u.side).tech.cartridges?.78:1)
+      if(u.aim)u.aim.ready=s.time+u.cool
+    }
     function shoot(a,b){
       if(protectedTarget(b))return
       const t=a.type,unit=units[t],n=damage(a,b),ranged=a.size||unit?.reach>=4
@@ -311,7 +339,7 @@ const FrostDefense=(()=>{
       s.shots.push({t,side:a.side,source:a.id,x:a.x,y:a.y,start:a.size?1.75:1,tx:b.x,ty:b.y,target:b.id,n,total,left:total,radius})
       if((heavy||t==='musketeer')&&visible(a)){
         if(s.time>s.soundAt){g.sound('thud');s.soundAt=s.time+.22}
-        if(t!=='onager')s.fx.push({kind:'smoke',x:a.x,y:a.y,life:.86})
+        if(t!=='onager')s.fx.push({kind:'smoke',source:a.id,x:a.x,y:a.y,life:.86})
       }
     }
     function projectiles(dt){
@@ -431,7 +459,7 @@ const FrostDefense=(()=>{
       return b
     }
     function naval(u,dt,hold){
-      const d=units[u.type],side=u.side
+      const side=u.side
       if(town.near(u,side,'dock',3)&&u.rest>=3)u.hp=Math.min(u.max,u.hp+dt*5)
       if(u.type==='boat')return g.fishing.boat(u,dt)
       const sail=p=>g.fishing.steer(u,p.x,dt,p.y)
@@ -444,10 +472,11 @@ const FrostDefense=(()=>{
         }
         return
       }
-      if(u.type==='transport')return
       const r=reach(u),min=shortest(u.type)
+      const queued=!side&&u.commands?.length
       let v=g.get(u.focus)
-      if(!side&&u.job==='attack'){
+      if(u.type==='transport'||queued&&(u.job==='guard'||u.job==='patrol'))v=null
+      else if(!side&&u.job==='attack'){
         v=orderedTarget(u)
         if(!v)return
         const delta=range(u,v)
@@ -463,7 +492,7 @@ const FrostDefense=(()=>{
             station=p;best=dist(u,p)
           }
           if(station&&(v.id||delta>radius))sail(station)
-          else if(u.commands?.length)town.task(u,null)
+          else if(u.commands?.length&&(!station||visible(v)))town.task(u,null)
           return
         }
       }else if(u.job==='attack'){
@@ -477,24 +506,39 @@ const FrostDefense=(()=>{
       if(v){
         const delta=range(u,v)
         if(delta<=r&&delta>=min){
-          if(u.cool<=0){shoot(u,v);u.cool=d.cool}
+          engage(u,v,dt)
         }else if((u.job==='attack'||u.response)&&delta>r)sail(v)
         else if(delta<min&&u.stance!==2&&!hold)g.fishing.steer(u,u.x+(u.x>v.x?4:-4),dt)
         else u.focus=0
         return
       }
-      if(u.goal&&(u.job==='attackMove'||u.job==='patrol')&&sail(u.goal)){
-        if(u.job==='patrol'){const p=u.origin;u.origin=u.goal;u.goal=p}
+      if(u.job==='guard'){
+        const escort=g.get(u.target)
+        if(!alive(escort))town.task(u,null)
+        else{
+          // A ship guarding an inland unit follows it along the bank.
+          const arrived=range(u,escort)<=2.2||sail(escort)
+          if(queued&&arrived)town.task(u,null)
+        }
+      }else if(u.goal&&(u.job==='attackMove'||u.job==='patrol')&&sail(u.goal)){
+        if(u.job==='patrol'&&!queued){const p=u.origin;u.origin=u.goal;u.goal=p}
         else town.task(u,null)
       }
     }
+    // Check after walk(). Turning in place and breaching a wall both
+    // count as progress toward the current waypoint.
+    const exhausted=u=>!u.side&&u.commands?.length&&!u.walking&&!u.block&&u.path?.length===0
     function unitStep(u,dt){
       const {side,type}=u,d=units[type]
-      if(!u.job&&u.commands?.length&&!u.inside){
+      // Skip vanished targets in this tick. Automatic orders must never
+      // get a turn in the gap between two player commands.
+      while(!u.job&&u.commands?.length&&!u.inside){
         const [cmd,...rest]=u.commands
         const target=cmd.id?g.get(cmd.id):cmd
         if(target){
-          if(cmd.job==='gather'||cmd.job==='build'||cmd.job==='repair')town.task(u,cmd.job,target)
+          // Older saves could queue fishing on a warship.
+          if(cmd.job==='gather'&&u.boat&&type!=='boat')order([u],target,'move')
+          else if(cmd.job==='gather'||cmd.job==='build'||cmd.job==='repair')town.task(u,cmd.job,target)
           else order([u],!side&&cmd.job==='attack'&&(!alive(target)||!visible(target))?cmd:target,cmd.job,cmd.formation)
         }
         u.commands=rest
@@ -546,11 +590,13 @@ const FrostDefense=(()=>{
         if(map.walk(u,u.goal,.48,dt,false,speed)){
           u.home=u.goal;town.task(u,null)
           if(!side)u.holdUntil=s.time+10
-        }
+        }else if(exhausted(u)){u.home={x:u.x,y:u.y};town.task(u,null)}
         return
       }
-      if(u.type==='healer'&&u.stance!==3&&heal(u,dt,hold))return
-      let b=g.get(u.focus)
+      const queued=!side&&u.commands?.length
+      const finishLeg=queued&&(u.job==='guard'||u.job==='patrol')
+      if(!finishLeg&&u.type==='healer'&&u.stance!==3&&heal(u,dt,hold))return
+      let b=finishLeg?null:g.get(u.focus)
       const r=reach(u),manual=u.job==='attack'&&d.damage
       if(manual&&!side){
         b=orderedTarget(u)
@@ -567,7 +613,7 @@ const FrostDefense=(()=>{
           const end=u.goal;town.task(u,side?'attackMove':null);u.goal=end;u.home={x:u.x,y:u.y}
           b=null
         }
-      }else if(!u.response){
+      }else if(!u.response&&!finishLeg){
         const leash=u.stance===2||hold?r:u.job==='attackMove'||u.job==='patrol'||u.stance===1?Math.max(5,r+.6):Math.max(3.5,r)
         if(!alive(b)||!visible(b,side)||range(u,b)>leash+.85||u.stance===0&&!u.job&&dist(u,u.home)>5)b=null
         if((u.look-=dt)<=0&&u.stance!==3&&d.damage){
@@ -576,14 +622,17 @@ const FrostDefense=(()=>{
         }
       }
       if(b?.id&&protectedTarget(b))b=null
+      // A nearby enemy behind our own closed walls cannot divert a march
+      // indefinitely when another player order is waiting.
+      if(b&&queued&&u.job==='attackMove'&&!map.reachable(u,b,r))b=null
       if(!manual||side)u.focus=b?.id||0
       const advance=(p,limit)=>{
-        const breach=!u.response&&(!manual||side||!map.reachable(u,p,limit))
+        const breach=!u.response&&!finishLeg&&(!manual||side||!map.reachable(u,p,limit))
         const ok=map.walk(u,p,limit,dt,breach,speed)
-        if(!ok&&u.block&&d.damage&&u.cool<=0){
+        if(!ok&&u.block&&d.damage){
           const block=g.get(u.block)
           if(alive(block)&&range(u,block)<=r&&range(u,block)>=shortest(type)){
-            shoot(u,block);u.cool=d.cool
+            engage(u,block,dt)
           }
         }
         return ok
@@ -591,8 +640,10 @@ const FrostDefense=(()=>{
       if(b){
         const delta=range(u,b)
         if(manual&&!side&&!b.id){
-          const found=advance(b,4)
-          if(u.commands?.length&&(found||!u.walking&&!u.block))town.task(u,null)
+          // A queued order can follow a searched or inaccessible location.
+          // With no follow-up order the original target stays assigned.
+          const arrived=advance(b,4)
+          if(arrived?queued&&visible(b):exhausted(u))town.task(u,null)
           return
         }
         if(delta<=r&&delta>=shortest(type)){
@@ -601,9 +652,7 @@ const FrostDefense=(()=>{
             const pt=map.nearest({x:u.x+(u.x-b.x)*k,y:u.y+(u.y-b.y)*k},side,2)
             if(pt)map.walk(u,pt,.7,dt,false,speed)
           }
-          if(u.cool<=0&&(type!=='gunner'||u.braced>=1.2)){
-            shoot(u,b);u.cool=d.cool*(d.role==='gun'&&f(side).tech.cartridges?.78:1)
-          }
+          if(!u.walking)engage(u,b,dt)
           return
         }
         if(delta<shortest(type)){
@@ -619,7 +668,7 @@ const FrostDefense=(()=>{
             }
             if(station){
               map.walk(u,station,.1,dt,false,speed)
-              if(b!==g.get(u.target))u.block=b.id
+              if(b.id!==u.target)u.block=b.id
             }
             else if(u.commands?.length)town.task(u,null)
           }else if(u.stance!==2&&!hold){
@@ -631,21 +680,24 @@ const FrostDefense=(()=>{
         }
         if(!hold&&(u.stance!==2||manual)){
           const done=advance(b,r)
-          if(manual&&!side&&!done&&!u.walking&&!u.block&&u.commands?.length)town.task(u,null)
+          if(manual&&!done&&exhausted(u))town.task(u,null)
         }
         return
       }
       if(u.job==='guard'){
         const v=g.get(u.target)
         if(!alive(v))town.task(u,null)
-        else if(range(u,v)>2.2)map.walk(u,v,1.8,dt,false,speed)
+        else{
+          const arrived=range(u,v)<=2.2||map.walk(u,v,1.8,dt,false,speed)
+          if(queued&&(arrived||exhausted(u)))town.task(u,null)
+        }
         return
       }
       if(u.job==='attackMove'||u.job==='patrol'||u.job==='attack'){
         if(!u.goal){town.task(u,null);return}
-        if(!advance(u.goal,.85))return
+        if(!advance(u.goal,.85)&&!exhausted(u))return
         if(u.route?.length){u.goal=u.route.shift();u.path=null}
-        else if(u.job==='patrol'){const p=u.origin;u.origin=u.goal;u.goal=p}
+        else if(u.job==='patrol'&&!queued){const p=u.origin;u.origin=u.goal;u.goal=p}
         else{u.home={x:u.x,y:u.y};town.task(u,null)}
       }else if(!hold&&u.stance===0&&u.home&&dist(u.home,u)>1.6)map.walk(u,u.home,1,dt,false,speed)
     }
@@ -710,9 +762,11 @@ const FrostDefense=(()=>{
         if(u.hp>0){
           const x=u.x,y=u.y
           unitStep(u,dt)
+          if(u.aim&&u.aim.at!==s.time)u.aim=null
           if(u.type==='lancer'||u.type==='knight'){
             const n=Math.hypot(u.x-x,u.y-y)
-            u.charge=n>.01?Math.min(4,u.charge+n):Math.max(0,u.charge-dt*1.5)
+            if(n>.01)u.charge=Math.min(4,u.charge+n)
+            else if(!u.aim||u.cool>0)u.charge=Math.max(0,u.charge-dt*1.5)
           }
         }
       }
@@ -987,7 +1041,7 @@ const FrostDefense=(()=>{
         }
       }
     }
-    return {spawn,military,available,order,tick,damage,reach,reveal,visible,seen,vision,bell,release,shelter,difficulty,callWave,prepareAI,truce,harm}
+    return {spawn,steering,military,available,order,tick,damage,reach,reveal,visible,seen,vision,bell,release,shelter,difficulty,callWave,prepareAI,truce,harm}
   }
   return {create,units,soldier,ship,formations,stances,priorities,bridges}
 })()

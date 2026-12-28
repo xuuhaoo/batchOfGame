@@ -219,6 +219,7 @@ const FrostRealm=(()=>{
       if(v.escort)for(const u of v.escort){
         const p=map.nearest(map.home[0],0)||map.home[0]
         u.x=p.x;u.y=p.y;u.home=p;u.hp=u.max;u.alert=false;u.focus=0;u.job=null
+        army.steering(u)
         s.units.push(u)
       }
       s.factions[0].xp+=9

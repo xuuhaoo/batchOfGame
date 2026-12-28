@@ -40,7 +40,7 @@ const FrostPowder=(()=>{
   function ground(g){
     const {map,spec}=g,{w,h,home}=map,r=rng(spec.seed^1295344)
     const tile=Math.min(42,Math.floor(3160/(w+16))),pad=8
-    const width=(w+pad*2)*tile,height=(h+pad*2)*tile
+    const width=(w+pad*2)*tile,height=(h+pad*2)*tile,decks=[]
     const px=x=>(x+pad)*tile
     const source=layer(c=>{
       c.fillStyle=c.createPattern(ice(),'repeat');c.fillRect(0,0,width,height)
@@ -109,6 +109,7 @@ const FrostPowder=(()=>{
       }
       for(const b of map.bridges){
         const x=px(b.x),y=px(river(b.x)),a=(b.width===4?2.37:1.42)*tile,len=tile*2.78
+        decks.push({x:b.x,y:river(b.x),half:(a+2)/tile,length:len/tile})
         c.save();c.translate(x,y)
         rect(c,-a+8,-len+11,a*2,len*2,4,'#0b243761')
         for(const side of [-1,1]){
@@ -137,7 +138,7 @@ const FrostPowder=(()=>{
         c.restore()
       }
     },width,height,1)
-    return {source,tile,pad}
+    return {source,tile,pad,decks}
   }
   return {ground}
 })()

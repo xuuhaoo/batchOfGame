@@ -378,7 +378,7 @@ const FrostCamp=(()=>{
       while(acc>=tickLength){
         acc-=tickLength;s.time+=tickLength
         town.tick(tickLength);fishing.tick(tickLength);army.tick(tickLength);realm.tick(tickLength)
-        view.track?.()
+        view.track?.(tickLength)
         if(++frame%4===0||s.capitalLost){
           const lost=s.capitalLost
           govern()
@@ -844,7 +844,7 @@ const FrostCamp=(()=>{
       const info=group[0]?tile('done',units[group[0].type].name+' 等 '+group.length+' 人',units[group[0].type].art,'共 '+Math.ceil(group.reduce((n,u)=>n+u.hp,0))+' 生命',units[group[0].type].detail):''
       const body=info+'<h3>阵形</h3><div class="tabs">'+formations.map((x,i)=>button('formation'+i,x,s.formation===i?'primary':'')).join('')+'</div>'+
         '<h3>交战规则</h3><div class="tabs">'+stances.map((x,i)=>button('stance'+i,x,group[0]?.stance===i?'primary':'')).join('')+'</div>'+
-        '<p>指定攻击优先，自动驰援不会改变目标。移动到位后守住阵位 10 秒，手动停止后 10 秒内不自动开火。警戒和进攻的待命部队会驰援附近受袭的城镇，战后归位。坚守只在射程内反击，停火不自动攻击。</p>'+
+        '<p>推进时点敌军或敌方建筑会锁定目标，点空地会沿途迎敌。自动驰援不会改掉锁定。移动到位后守住阵位 10 秒，手动停止后 10 秒内不自动开火。警戒和进攻的待命部队会驰援附近受袭的城镇，战后归位。坚守只在射程内反击，停火不自动攻击。</p>'+
         row(button('attackMove','边打边走','primary'),button('move','只移动'),button('patrol','往返巡逻'),button('guard','护卫'),button('shelter','进驻'),button('stop','停止'),button('chain',ui.chain?'关闭连续下令':'连续下令',ui.chain?'primary':''),button('remove','遣散部队'))+
         '<h3>常备编队</h3>'+s.groups.map((ids,i)=>row(button('set'+i,'编入 '+(i+1)+' 队'),button('recall'+i,'调出 · '+ids.filter(k=>get(k)).length+' 人'))).join('')
       options('军令',body,(id,el)=>{
@@ -1054,7 +1054,7 @@ const FrostCamp=(()=>{
       }else if(!b){
         if(!s.started)add('start','开工',true,'↵')
         else add('idle','闲民',true,'.','a0')
-        add('build','建造',true,'B','p2');add('roster','兵种',false,'U','h4');add('army','全军',false,'A','a11')
+        add('build','建造',true,'B','p2');add('roster','兵种',false,'U','a9');add('army','全军',false,'A','a11')
         add('map','大陆',false,'M');add('box','框选',false,'Z');add('bell',s.alarm?'复工':'警钟',false,'G');add('menu','更多',false,'O')
       }else{
         if(b.side===1){add('engage','全军集火',true);add('army','全军');add('focus','定位')}
@@ -1117,7 +1117,10 @@ const FrostCamp=(()=>{
     function gather(n,workers,append=false){
       const k=n.type==='farm'?'food':n.kind
       let list=workers.filter(v=>v.type==='villager'&&!v.alert)
-      if(k==='fish'&&workers.some(v=>v.boat))list=workers.filter(v=>v.boat)
+      const ships=k==='fish'?workers.filter(v=>v.boat&&v.type!=='boat'):[]
+      if(ships.length)army.order(ships,n,'move',s.formation,append)
+      if(k==='fish'&&workers.some(v=>v.type==='boat'))list=workers.filter(v=>v.type==='boat')
+      if(ships.length&&!list.length){start();ping(n);return}
       if(!list.length)list=town.builders(0,n,2)
       if(!list.length)return message('需要可工作的村民')
       if(n.type==='farm'){
@@ -1126,7 +1129,7 @@ const FrostCamp=(()=>{
         if(!list.length)return message('这块农田已有两人耕作')
       }
       town.assignGroup(list,[n],'gather',append)
-      start();ping(n);select(list)
+      start();ping(n);if(!ships.length)select(list)
       message(list.length+' 人采集'+statName(k),1.5)
     }
     function command(p,h,force=false,append=false){
@@ -1144,7 +1147,7 @@ const FrostCamp=(()=>{
         else message('先让运兵船靠近部队所在的河岸')
         return
       }
-      if(ui.mode==='rally'||force&&selectables().some(b=>!b.side&&canTrain[b.type])){
+      if(ui.mode==='rally'||force&&!list.length&&selectables().some(b=>!b.side&&canTrain[b.type])){
         for(const b of selectables())if(b.side===0&&b.size&&canTrain[b.type])b.rally={x:p.x,y:p.y,id:h?.kind?h.id:0}
         ping(p);neutral();actions();start();return
       }
@@ -1156,7 +1159,11 @@ const FrostCamp=(()=>{
       }
       if(ui.mode==='guard'&&(!h||h.side!==0)){message('点友军或建筑指定护卫目标');return}
       if(list.length){
-        if(h?.side===1&&!ui.mode){army.order(list,h,'attack',s.formation,append);start();ping(h,true);return}
+        if(h?.side===1&&(!ui.mode||ui.mode==='attackMove')){
+          army.order(list,h,'attack',s.formation,append)
+          start();ping(h,true);neutral();actions()
+          return
+        }
         if(h?.kind&&!ui.mode&&(!h.type||h.type==='farm')&&(workers.length||list.some(u=>u.boat)))return gather(h,list,append)
         if(h?.size&&!h.side&&workers.length&&!ui.mode&&(!h.built||h.hp<h.max-1))return repair(h,workers,append)
         if(ui.mode||force||!h||h.owner!==undefined){

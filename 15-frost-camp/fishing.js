@@ -19,11 +19,13 @@ const FrostFishing=(()=>{
       const dx=x-u.x,origin=map.river(u.x)
       const offset=Number.isFinite(y)?clamp(y-map.river(x),-1.44,1.44):Math.cos(u.id*1.96)*.96
       const dy=origin+offset-u.y,km=Math.hypot(dx,dy)
-      const v=Math.min(1,(s.factions[u.side].tech.sails?1.2:1)*u.speed*dt/Math.max(.001,km))
+      const step=Math.min(1,(s.factions[u.side].tech.sails?1.2:1)*u.speed*dt/Math.max(.001,km))
+      // Use the tangent of this stretch of river, not a chord to the port.
+      const v=step*map.turn(u,dx*step,dy*step+map.river(u.x+dx*step)-origin,dt)
       if(Math.abs(dx)>.05)u.face=dx>0?1:-1
       u.walking=km>.17
       u.x+=dx*v;u.y+=dy*v+map.river(u.x)-origin
-      return km<.25
+      return km<.25&&v>0
     }
     function landing(x,side,north){
       for(let d=0;d<8;d++)for(const sign of [-1,1]){
@@ -87,7 +89,10 @@ const FrostFishing=(()=>{
       u.walking=false
       if(!dock){u.job=null;return}
       if(u.job==='move'&&u.goal){
-        if(steer(u,u.goal.x,dt)){u.job='gather';u.goal=null;u.target=0}
+        if(steer(u,u.goal.x,dt)){
+          if(u.commands?.length)town.task(u,null)
+          else{u.job='gather';u.goal=null;u.target=0}
+        }
         return
       }
       u.job='gather';u.kind='fish'
@@ -95,12 +100,14 @@ const FrostFishing=(()=>{
         if(steer(u,dock.x,dt)){
           land(u.side,u.load);e.xp+=u.load*.15
           u.load=0;u.returning=false;u.target=0
+          if(u.commands?.length)town.task(u,null)
         }
         return
       }
       let n=g.get(u.target)
       if(!n||n.kind!=='fish'||n.stock<=.05||!u.load&&n.stock<6){
         if(u.load){u.returning=true;return}
+        if(u.commands?.length){town.task(u,null);return}
         let best=Infinity
         for(const a of shoals){
           const d=Math.abs(a.x-u.x)+Math.abs(a.x-dock.x)*.25+s.units.filter(v=>v!==u&&v.boat&&v.target===a.id).length*5
