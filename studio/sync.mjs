@@ -7,14 +7,12 @@ import {buildSync} from 'esbuild'
 process.chdir(fileURLToPath(new URL('.',import.meta.url)))
 mkdirSync('.work',{recursive:true})
 const license=(pkg,file)=>read('node_modules/'+pkg+'/'+file,'utf8')
-for (const pkg of ['three','planck']){
- const file='.work/'+pkg+'.js'
- if(!existsSync(file)||process.argv.includes('--vendors'))buildSync({
-   stdin:{contents:pkg==='three' ? `export {AmbientLight, HemisphereLight, DirectionalLight, PerspectiveCamera, OrthographicCamera, WebGLRenderer, Scene, BoxGeometry, SphereGeometry, CylinderGeometry, ConeGeometry, PlaneGeometry, CapsuleGeometry, TorusGeometry, DodecahedronGeometry, IcosahedronGeometry, RingGeometry, CircleGeometry, BufferGeometry, Float32BufferAttribute, Color, Vector2, Vector3, Quaternion, Matrix4, Euler, Object3D, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, Group, Fog, FogExp2, CanvasTexture, SRGBColorSpace, LinearFilter, DoubleSide, AdditiveBlending, Raycaster, Plane, PCFSoftShadowMap, PCFShadowMap, MathUtils, Sprite, SpriteMaterial, DynamicDrawUsage, OctahedronGeometry, NormalBlending, ShaderMaterial, DataTexture, Data3DTexture, RedFormat, LinearMipmapLinearFilter, FloatType, NearestFilter, RGBAFormat, NoToneMapping, Matrix3, BufferAttribute, Uint8BufferAttribute, MeshDepthMaterial, RGBADepthPacking} from 'three'; export { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'` : `export { World, Vec2, Box, Edge, Circle, Polygon, Chain, RevoluteJoint, WheelJoint, DistanceJoint, RopeJoint, WeldJoint } from 'planck'`,resolveDir:process.cwd()},
-   absWorkingDir:process.cwd(),bundle:true,format:'iife',globalName:pkg==='three'?'THREE':'planck',minify:true,legalComments:'inline',outfile:file
- })
+const vendors={
+ three:{globalName:'THREE',license:'LICENSE',entry:`export {AmbientLight, HemisphereLight, DirectionalLight, PerspectiveCamera, OrthographicCamera, WebGLRenderer, Scene, BoxGeometry, SphereGeometry, CylinderGeometry, ConeGeometry, PlaneGeometry, CapsuleGeometry, TorusGeometry, DodecahedronGeometry, IcosahedronGeometry, RingGeometry, CircleGeometry, BufferGeometry, Float32BufferAttribute, Color, Vector2, Vector3, Quaternion, Matrix4, Euler, Object3D, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, Group, Fog, FogExp2, CanvasTexture, SRGBColorSpace, LinearFilter, DoubleSide, AdditiveBlending, Raycaster, Plane, PCFSoftShadowMap, PCFShadowMap, MathUtils, Sprite, SpriteMaterial, DynamicDrawUsage, OctahedronGeometry, NormalBlending, ShaderMaterial, DataTexture, Data3DTexture, RedFormat, LinearMipmapLinearFilter, FloatType, NearestFilter, RGBAFormat, NoToneMapping, Matrix3, BufferAttribute, Uint8BufferAttribute, MeshDepthMaterial, RGBADepthPacking} from 'three'; export { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'`},
+ planck:{globalName:'planck',license:'LICENSE.txt',entry:`export { World, Vec2, Box, Edge, Circle, Polygon, Chain, RevoluteJoint, WheelJoint, DistanceJoint, RopeJoint, WeldJoint } from 'planck'`}
 }
-for(const {dir,id,title,tag,ink,color,extra,atlases,skin,intro,saveVersion,session,art=[],onDemand={}} of catalog){
+const rebuilt=new Set()
+for(const {dir,id,title,tag,ink,color,extra,atlases,skin,intro,saveVersion,session,art=[],onDemand={},vendor:subsets={}} of catalog){
  if(process.argv.some(arg=>/^\d\d$/.test(arg))&&!process.argv.includes(id))continue
  const dest='../'+dir+'/'
  // The Pages cache can retain old scripts across a deploy. Only the URL of
@@ -23,9 +21,23 @@ for(const {dir,id,title,tag,ink,color,extra,atlases,skin,intro,saveVersion,sessi
  const libs=['arcade',...extra]
  for(const name of libs){
    if((id==='15'&&name==='mini3d')||name==='stroke') continue
-   const vendor=['three','planck'].includes(name)
-   const path=(vendor?'.work/':'src/')+name+'.js'
-   if(vendor)write(dest+name+'-LICENSE.txt',license(name,name==='three'?'LICENSE':'LICENSE.txt'))
+   const pkg=vendors[name]
+   let path='src/'+name+'.js'
+   if(pkg){
+     // Game-specific exports have their own cache key. Keep the public
+     // filename and global stable for the shared HTML and offline packer.
+     const subset=subsets[name]
+     const contents=subset?`export {${subset.exports.join(', ')}} from '${subset.from}'`:pkg.entry
+     path='.work/'+name+(subset?'-'+crc32(contents).toString(16):'')+'.js'
+     if(!rebuilt.has(path)&&(!existsSync(path)||process.argv.includes('--vendors'))){
+       buildSync({
+         stdin:{contents,resolveDir:process.cwd()},absWorkingDir:process.cwd(),
+         bundle:true,format:'iife',globalName:pkg.globalName,minify:true,legalComments:'inline',outfile:path
+       })
+       rebuilt.add(path)
+     }
+     write(dest+name+'-LICENSE.txt',license(name,pkg.license))
+   }
    if(existsSync(path))copy(path,dest+name+'.js')
  }
  copy('src/style.css',dest+'style.css')

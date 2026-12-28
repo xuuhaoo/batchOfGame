@@ -38,7 +38,7 @@ const FrostView=(()=>{
     const {api,s,spec,map,ui,army,town,realm}=g
     const {defs,keys}=FrostTown,{units,soldier}=FrostDefense
     const e=s.factions[0],rand=rng(spec.seed)
-    const {w,h}=map,terrain=FrostPowder.ground(g)
+    const {w,h}=map,terrain=FrostPowder.ground(g),models=FrostModels.create(api.scene)
     const shroud=layer(()=>{},w,h,1),fog=shroud.getContext('2d')
     const fogPixels=fog.createImageData(w,h)
     const toolbar=document.getElementById('toolbar')
@@ -183,7 +183,10 @@ const FrostView=(()=>{
       schedule(rank>=10?45:180)
     }
     function warm(){
-      if(isGone||!started||Object.keys(images).length===sources.size)return
+      if(isGone||!started)return
+      // Prepare the rig as soon as production starts, not on disembarkation.
+      for(const b of s.buildings)if(b.queue.length&&b.hp>0)models.prepare(b.queue[0].key,b.side)
+      if(Object.keys(images).length===sources.size)return
       const queue=(key,rank)=>{
         if(!sources.has(key)||images[key]||pending.has(key)||errors.get(key)?.count>=3)return
         waiting.set(key,Math.max(rank,waiting.get(key)||0))
@@ -589,23 +592,25 @@ const FrostView=(()=>{
       }
       picks.push({v:b,x:q.x,y:q.y-size*.18,w:Math.max(15,size*.41),h:Math.max(15,size*.46),weight:.09})
     }
-    // Motion lives only in the view. Sample once per simulation step, then
-    // interpolate the same position for depth order, picking, shadow and feet.
-    const motion=new WeakMap()
+    // Interpolate the same world pose for drawing, depth, picking and shadows.
+    const motion=new WeakMap(),origins=new WeakMap()
     const shadow=layer(c=>dot(c,32,32,32,rad(c,32,32,32,'#1520319c','#23354f5c','#29364a00')),64,64,1)
-    const volleys={archer:0,crossbow:1,musketeer:2,gunner:3}
+    const volleys={archer:0,crossbow:1,musketeer:2}
+    const releasePoints=[[.379,-.656],[.462,-.678],[.495,-.656]]
     const workCycles=[
       {seconds:1.12,x:.42,y:.24,chip:'#bd8a51'}, // log
       {seconds:1.32,x:.36,y:.02,chip:'#c2c8cc'}, // ore
       {seconds:1.58,x:.37,y:.05},                // berry or crop
       {seconds:.92,x:.37,y:.18,chip:'#e0b870'}   // hammer
     ]
-    let blend=1,simTime=0
-    function track(){
+    let blend=1,simTime=0,stepTime=0
+    function track(dt=0){
+      stepTime=dt
       for(const u of s.units){
         let a=motion.get(u)
         if(!a){
-          a={x:u.x,y:u.y,face:u.face,distance:0,seed:u.id*.61803399%1}
+          a={x:u.x,y:u.y,face:u.face,distance:0,seed:u.id*.61803399%1,
+            yaw:angle+(u.heading??0),speed:0,turn:0,accel:0}
           motion.set(u,a)
         }
         const dx=u.x-a.x,dy=u.y-a.y
@@ -629,6 +634,16 @@ const FrostView=(()=>{
         if(p||a.step>.001){
           if(Math.abs(toward)>.001)a.face=Math.sign(toward)
         }else if(u.shot>0)a.face=u.face
+        if(!FrostModels.sizes[u.type]||!dt)continue
+        // Interpolate the simulation bearing, independent of separation
+        // pushes, water drift and where the camera happens to be looking.
+        a.turn=u.heading+angle-a.yaw
+        a.yaw+=a.turn
+        const speed=clamp(a.step/(u.speed*dt),0,1)
+        a.accel=(speed-a.speed)*(1-Math.exp(-dt*(u.boat?7:13)))
+        a.speed+=a.accel
+        if(u.shot>0&&!(a.shot>0))a.fired=s.time
+        a.shot=u.shot
       }
     }
     function fighter(c,u,q,selected){
@@ -639,10 +654,14 @@ const FrostView=(()=>{
       const idle=api.reduced?0:(time*(.22+seed*.052)+seed)%1
       const shot=api.reduced?0:u.shot,aim=u.focus||u.block
       const strike=shot>.24?3:shot>.12?4:shot>0?5:aim&&!api.reduced&&u.cool<.3?u.cool<.12?2:1:0
-      const stride=type==='gunner'?1.04:type==='trader'?1.26:u.load>0?.82:.94
+      const stride=u.load>0?.82:.94
       const step=walk?Math.floor((distance/stride+seed)*6)%6:2
       let code=d.art,k=1.32,contact=0,tool
-      if(type==='villager'){
+      const pose=q.pose
+      if(pose){
+        if(a)a.muzzle=pose.muzzle
+        k=d.role==='rider'?1.52:type==='boat'?1.44:type==='warship'?2.62:u.boat||type==='trader'?2.1:type==='gunner'?1.94:1.7
+      }else if(type==='villager'){
         k=1.18
         if(u.work){
           const age=simTime*(a?.tempo||1)
@@ -665,40 +684,49 @@ const FrostView=(()=>{
         else code='s'+(idle<.38?0:idle<.48?1:idle<.58?2:idle<.7?3:idle<.9?4:5)
       }else if(type==='spear'||type==='sword'){
         code='i'+((type==='spear'?12:0)+(walk?step:6+strike))
-      }else if(d.role==='rider'){
-        k=1.52
-        const base=+d.art.slice(1)
-        const pose=shot>.17?3:shot||aim&&!api.reduced&&u.cool<.25?2:idle>.79?1:0
-        code='h'+(base+(walk?Math.floor((distance/1.58+seed)*4)%4:16+pose))
       }else if(type in volleys){
         const row=volleys[type]
-        k=type==='gunner'?1.97:1.3
+        k=1.3
+        if(a&&u.shot)a.muzzle={x:face*releasePoints[row][0],y:releasePoints[row][1]}
         code=walk?'v'+(row*6+step):'r'+(row*4+(shot>.21?2:!api.reduced&&u.cool>d.cool*.4?3:aim?1:0))
-      }else if(type==='healer'||type==='banner'||type==='trader'){
-        k=type==='trader'?1.76:type==='banner'?1.45:1.28
-        const pose=walk||type==='trader'?step:shot>.18?4:shot>0?5:aim&&strike?1:2
-        code='m'+((type==='healer'?0:type==='banner'?6:12)+pose)
-      }else if(u.boat){
-        k=type==='boat'?1.44:type==='warship'?2.62:2.1
-        if(type!=='boat')code='f'+(+d.art.slice(1)+(u.hp<u.max*.31?8:side?4:0))
-        const bridge=map.deck(u.x)
-        if(bridge&&Math.abs(u.x-bridge.x)<bridge.width*.43){
-          if(selected)oval(c,q.x,q.y,scale*.54,scale*.25,'#b1ddeb7a','#ffe4a7')
-          picks.push({v:u,x:q.x,y:q.y,w:scale*.5,h:scale*.5,weight:0})
-          return
-        }
-      }else if(d.role==='siege')k=1.62
-      const size=Math.max(15,scale*k),x=q.x,y=q.y
-      if(u.boat&&!api.reduced){
-        const wake=u.walking?.91:.52
-        for(let i=0;i<3;i++){
-          const p=(time*.85+i/3+seed)%1
-          oval(c,x-face*size*p*.32,y,size*wake*(.52+p*.3),size*(.11+p*.07),null,'rgba(218,244,255,'+(.62-p*.6)+')',1.1)
-        }
+      }else if(type==='healer'||type==='banner'){
+        k=type==='banner'?1.45:1.28
+        const frame=walk?step:shot>.18?4:shot>0?5:aim&&strike?1:2
+        code='m'+((type==='healer'?0:6)+frame)
       }
-      const wide=d.role==='rider'||u.boat||type==='trader'||type==='gunner'||d.role==='siege'
-      const radius=size*(wide?.43:walk?.28:.245)
-      c.drawImage(shadow,x-radius*.9,y-radius*.29,radius*2,radius*.58)
+      const size=Math.max(15,scale*k),x=q.x,y=q.y
+      if(u.boat){
+        // Clip against the actual timber deck, keeping the exposed bow and
+        // stern visible as they pass under the bridge.
+        c.save();c.beginPath();c.rect(0,0,W,H)
+        c.save();mapTransform(c)
+        for(const b of terrain.decks)if(Math.abs(b.x-u.x)<b.half+3)
+          c.rect(b.x-b.half,b.y-b.length,b.half*2,b.length*2)
+        c.restore();c.clip('evenodd')
+      }
+      if(pose){
+        c.save();c.translate(x,y);c.scale(size,size*D);c.rotate(pose.yaw)
+        const wide=type==='trader'||u.boat?.67:.52
+        c.drawImage(shadow,-wide,-.24,wide*2,.48)
+        if(type==='trader')for(const offset of [-.39,.29])c.drawImage(shadow,offset-.28,-.19,.56,.38)
+        if(u.boat&&!api.reduced){
+          const v=pose.speed
+          for(let i=0;i<4;i++){
+            const p=(time*.68+i*.25+seed)%1
+            c.strokeStyle='rgba(213,243,247,'+((1-p)*(.25+v*.39))+')'
+            c.lineWidth=1.15/size
+            for(const side of [-1,1]){
+              c.beginPath();c.moveTo(.43-p*v*.46,side*(.085+p*.1))
+              c.quadraticCurveTo(.09-p*v*.64,side*(.23+p*.12),-.38-p*v*.63,side*(.2+p*(.1+.16*v)))
+              c.stroke()
+            }
+          }
+        }
+        c.restore()
+      }else{
+        const radius=size*(walk?.28:.245)
+        c.drawImage(shadow,x-radius*.9,y-radius*.29,radius*2,radius*.58)
+      }
       if(selected||side||ui.colors){
         oval(c,x,y,size*.37,size*.169,selected?'#e9b24045':col[side]+'33',selected?'#ffda79':col[side],selected?2.3:ui.colors?2:1.1)
       }
@@ -707,7 +735,11 @@ const FrostView=(()=>{
         const prop=u.kind==='wood'?'b13':u.kind==='gold'?'b14':u.kind==='food'?'b15':null
         if(prop)sprite(c,prop,x-face*size*.26,y-size*.025,size*.28,false,true)
       }
-      sprite(c,code,x,y+(u.boat&&!api.reduced?Math.sin(time*2.2+seed*tau)*size*.016:0),size,face===1,true)
+      if(pose){
+        const {atlas,u:ox,v:oy,tile,width,lift}=pose
+        c.drawImage(atlas,ox,oy,tile,tile,x-width*.5,y-width*.5-lift,width,width)
+      }else sprite(c,code,x,y,size,face===1,true)
+      if(u.boat)c.restore()
       if(contact&&images.labor){
         for(let j=0;j<3;j++){
           const dx=tool.x-(.22+.062*j)*contact
@@ -717,7 +749,10 @@ const FrostView=(()=>{
         }
       }
       if(u.flash>.14)oval(c,q.x,q.y-size*.41,size*.21,size*.32,'#f8946499')
-      if(u.charge>=3&&u.walking)line(c,q.x-size*.5,q.y,q.x+size*.5,q.y,'#ca982f',1.9)
+      if(u.charge>=3&&u.walking&&pose){
+        const dx=Math.cos(pose.yaw)*size,dy=Math.sin(pose.yaw)*size*D
+        line(c,x-dx*.64,y-dy*.64,x-dx*.31,y-dy*.31,'#ca982f',1.9)
+      }
       if(u.type==='transport')label(c,g.fishing.passengers(u).filter(v=>v.inside).length+'/6',q.x,q.y+4,11,gold,'center',44,800,'#1a2426')
       if(soldier(u)||selected||ui.colors){
         const ay=y-size*1.02
@@ -726,7 +761,7 @@ const FrostView=(()=>{
       }else if(!side&&!u.job&&u.type==='villager'){
         label(c,'!',q.x,y-size-3,15,'#ffe38c','center',16,800,'#593c1d')
       }else if(u.hp<u.max)stripe(c,q.x-size*.31,y-size,size*.62,4.4,u.hp/u.max,side?'#df7350':'#4898c4')
-      picks.push({v:u,x:q.x,y:q.y-size*.39,w:Math.max(13,size*.37),h:Math.max(16,size*.54),weight:-.18})
+      picks.push({v:u,x:q.x,y:q.y-(pose?pose.lift:size*.39),w:Math.max(13,size*(pose?.48:.37)),h:Math.max(16,size*.54),weight:-.18})
     }
     function resource(c,n,q,selected){
       const t=scale,code={wood:'p4',food:'c14',gold:'c12',stone:'c13'}[n.kind]
@@ -758,7 +793,7 @@ const FrostView=(()=>{
       picks.push({v,x:q.x,y:q.y-k*.7,w:k,h:k,weight:.18})
     }
     function actors(c){
-      const list=[]
+      const list=[],poses=[]
       function add(v,kind,extra=0){
         const q=screen(v)
         if(kind===5&&blend<1){
@@ -768,7 +803,23 @@ const FrostView=(()=>{
             q.y-=(a.dx*sn+a.dy*co)*scale*D*(1-blend)
           }
         }
-        if(inField(q,scale*4.6))list.push({v,q,kind,z:q.y+extra})
+        if(!inField(q,scale*(kind===5?2.6:4.6)))return
+        const dimensions=kind===5&&FrostModels.sizes[v.type]
+        if(dimensions){
+          const a=motion.get(v),n=1-blend,seed=a?.seed||0
+          const speed=api.reduced||!a?0:a.speed-a.accel*n
+          const distance=api.reduced||!a?0:(a.distance-a.step*n)/(v.boat?1:dimensions[2])
+          const since=simTime-(a?.fired??-1)
+          let attack=0
+          if(!api.reduced){
+            if(since<.36)attack=.5+.5*since/.36
+            else if(v.aim)attack=.5*clamp(1-(v.aim.ready-simTime)/.268,0,1)
+          }
+          q.pose={id:v.id,type:v.type,side:v.side,yaw:a?a.yaw-a.turn*n:angle+v.heading,
+            distance:distance+seed*2,speed,time:api.reduced?0:simTime+seed*6,attack,health:v.hp/v.max}
+          poses.push(q.pose)
+        }
+        list.push({v,q,kind,z:q.y+extra})
       }
       for(const v of thickets)add(v,0)
       for(const v of s.treasures)if(v.openAt<=s.time&&army.seen(v)){
@@ -786,6 +837,7 @@ const FrostView=(()=>{
       for(const v of s.nodes)if(v.stock>.01)add(v,3,v.kind==='fish'?-scale:0)
       for(const v of s.buildings)if(!v.side||army.seen(v))add(v,4,v.type==='farm'?-scale*2:0)
       for(const v of s.units)if(!v.inside&&army.visible(v))add(v,5,scale*.25)
+      models.paint(poses,scale,c.getTransform().a)
       list.sort((a,b)=>a.z-b.z)
       for(const {v,q,kind} of list){
         const selected=s.selected.includes(v.id)
@@ -797,17 +849,29 @@ const FrostView=(()=>{
         else collapse(c,v,q)
       }
     }
+    // Save the projected barrel/weapon joint at release. Recoil, changes of
+    // heading and death of the shooter must not drag the trajectory along.
+    function origin(a){
+      if(!origins.has(a))origins.set(a,motion.get(g.get(a.source))?.muzzle)
+      return origins.get(a)
+    }
     function effects(c){
       for(const a of s.shots){
-        const t=1-a.left/a.total,p=screen({x:mix(a.x,a.tx,t),y:mix(a.y,a.ty,t)})
-        const y=p.y-scale*((1-t)*a.start+Math.sin(PI*t)*(a.t==='onager'?2.4:.62)+.36)
+        const t=clamp(1-(a.left+stepTime*(1-blend))/a.total,0,1)
+        const p=screen(a),end=screen({x:a.tx,y:a.ty}),out=origin(a)
+        p.x+=(out?.x||0)*scale;p.y+=(out?.y??(-a.start-.36))*scale
+        end.y-=.36*scale
+        const arc=scale*(a.t==='onager'?2.4:a.radius?.11:out?.19:.62)
+        const x=mix(p.x,end.x,t),y=mix(p.y,end.y,t)-Math.sin(PI*t)*arc
         if(a.radius){
-          oval(c,p.x,p.y,scale*.12,scale*.06,'#2023255a')
-          dot(c,p.x,y,scale*.13,'#271f1d','#f4c691',1.5)
+          const ground=screen({x:mix(a.x,a.tx,t),y:mix(a.y,a.ty,t)})
+          oval(c,x,ground.y,scale*.12,scale*.06,'#2023255a')
+          dot(c,x,y,scale*.1,'#271f1d','#f4c691',1.2)
         }else{
-          const dx=(a.tx-a.x)*scale*.043,dy=(a.ty-a.y)*D*scale*.043
-          line(c,p.x-dx,y-dy,p.x,y,'#43241a',1.28)
-          dot(c,p.x,y,1.7,'#ffca70')
+          const dx=end.x-p.x,dy=end.y-p.y-arc*PI*Math.cos(PI*t)
+          const length=Math.min(t,.32*scale/Math.max(1,Math.hypot(dx,dy)))
+          line(c,x-dx*length,y-dy*length,x,y,'#43241a',1.28)
+          dot(c,x,y,1.7,'#ffca70')
         }
       }
       for(const a of s.fx){
@@ -823,9 +887,13 @@ const FrostView=(()=>{
         else if(a.kind==='wreck'){
           c.save();c.globalAlpha=Math.min(1,a.life/2);sprite(c,'f14',q.x,q.y+t*.41,1.73*t);c.restore()
         }else if(a.kind==='shock')oval(c,q.x,q.y,t*(1-a.life),t*.38,null,'#ffd583',1.7)
-        else if(a.kind==='smoke')for(let i=0;i<4;i++){
-          const x=q.x+(i-1)*t*.21,y=q.y-t*(1.55-a.life+Math.sin(i)*.13)
-          dot(c,x,y,t*(.54-a.life*.37),'rgba(228,224,207,'+a.life*.5+')')
+        else if(a.kind==='smoke'){
+          const out=origin(a),age=.86-a.life
+          for(let i=0;i<4;i++){
+            const x=q.x+((out?.x||0)+(i-1.5)*(.042+age*.21))*t
+            const y=q.y+t*((out?.y??-.69)-age*(.9+Math.sin(i)*.26))
+            dot(c,x,y,t*(.06+age*.52),'rgba(228,224,207,'+a.life*.48+')')
+          }
         }
         else oval(c,q.x,q.y,.34*t,.1*t,'#6b504541')
       }
@@ -1097,7 +1165,7 @@ const FrostView=(()=>{
           ui.error||(ui.build==='wall'?'拖动连筑 · 已有墙段不计费':ui.hover?'单指点按施工 · 双指点按取消':'点空地调整 · 确认后派工'),ui.build==='wall'?'触控板松手施工，手机点确认施工':d.detail,d.art,'place']
       }
       if(ui.mode)return [({box:'框选部队',move:'移动',attackMove:'推进',patrol:'巡逻',rally:'集结点',guard:'护卫',shelter:'驻防',disembark:'点对岸登陆'})[ui.mode]||'指令',
-        ui.mode==='box'?'在战场上拖出一个选区':'点战场指定目标','按取消可返回','a11','cancel']
+        ui.mode==='box'?'在战场上拖出一个选区':ui.mode==='attackMove'?'点敌人锁定 · 点空地迎敌':'点战场指定目标','按取消可返回','a11','cancel']
       if(!b){
         const waiting=s.units.filter(v=>!v.side&&v.type==='villager'&&!v.job&&!v.inside).length
         return [FrostMap.nations[e.nation].name+'　待命 '+waiting+' 人',
@@ -1191,6 +1259,7 @@ const FrostView=(()=>{
     }
     function destroy(){
       isGone=true;clearTimeout(wakeTimer)
+      models.destroy()
       if(idleJob)window.cancelIdleCallback?.(idleJob)
       window.removeEventListener('online',resume);document.removeEventListener('visibilitychange',resume)
       waiting.clear();terrain.source.width=1

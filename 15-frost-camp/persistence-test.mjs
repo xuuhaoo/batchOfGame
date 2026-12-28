@@ -9,9 +9,9 @@ const out=new URL('.work/controls/',import.meta.url)
 mkdirSync(out,{recursive:true})
 const url=(args.find(v=>v.startsWith('https://'))||new URL(args.includes('--single')?'../output/单文件版/15-帝国之冬.html':'index.html',import.meta.url).href)+'?check&arcade=1&mode=endless&level=7&endless=50'
 const engines=args.includes('--all')?[chromium,webkit,firefox]:[args.includes('--webkit')?webkit:args.includes('--firefox')?firefox:chromium]
-const initial=['army','camp','cavalry','citadel','infantry','standards','stride','town']
+const initial=['army','camp','citadel','infantry','standards','stride','town']
 const optional=['realm','fleet','ranged','wreck']
-const allSheets=[...initial,'labor','support','advance',...optional].sort()
+const allSheets=[...initial,'cavalry','labor','support','advance',...optional].sort()
 // The loading panel's CSS background can arrive before the renderer starts.
 const isSheet=path=>path.endsWith('.webp')&&!path.endsWith('/dawn.webp')
 // Hold the last decode for the startup checks. For order priority, hold

@@ -191,6 +191,15 @@ const FrostMap=(()=>{
       for(let n=best;n!==k0&&n>=0;n=prev[n])path.push(n)
       return path
     }
+    // In world space +x is zero. Keep the short turn across ±π. A unit
+    // facing back down its route must turn before it can advance.
+    function turn(a,dx,dy,dt){
+      if(!a.turnRate||dx*dx+dy*dy<1e-8)return 1
+      const diff=Math.atan2(dy,dx)-a.heading,limit=a.turnRate*dt
+      const delta=Math.atan2(Math.sin(diff),Math.cos(diff))
+      a.heading+=clamp(delta,-limit,limit)
+      return Math.max(0,Math.cos(Math.min(Math.PI,Math.max(0,Math.abs(delta)-limit)*1.5)))
+    }
     function walk(a,b,reach,dt,attack=false,speed=a.speed){
       a.block=0
       if(range(a,b)<=reach){a.walking=false;return true}
@@ -207,20 +216,21 @@ const FrostMap=(()=>{
         let anchor={x:Math.round(a.x),y:Math.round(a.y)}
         if(range(anchor,b)>reach&&!b.size&&dist(a,b)<1.25&&free(b.x,b.y,a.side))anchor=b
         if(range(anchor,b)<=reach&&free(anchor.x,anchor.y,a.side)){
-          const v=Math.min(1,dt*speed/Math.max(.01,dist(a,anchor)))
+          const v=Math.min(1,dt*speed*turn(a,anchor.x-a.x,anchor.y-a.y,dt)/Math.max(.01,dist(a,anchor)))
           a.x+=(anchor.x-a.x)*v;a.y+=(anchor.y-a.y)*v
           a.walking=v<1
         }
         return range(a,b)<=reach
       }
       if(!pass(blocks[step],a.side)){a.block=blocks[step].id;a.walking=false;return false}
-      const x=step%w,y=Math.floor(step/w),len=Math.max(.001,Math.hypot(x-a.x,y-a.y)),v=Math.min(1,speed*dt/len)
+      const x=step%w,y=Math.floor(step/w),len=Math.max(.001,Math.hypot(x-a.x,y-a.y))
+      const v=Math.min(1,speed*dt*turn(a,x-a.x,y-a.y,dt)/len)
       if(Math.abs(x-a.x)>.05)a.face=x>a.x?1:-1
       a.x+=(x-a.x)*v;a.y+=(y-a.y)*v;a.walking=true
       if(v===1)a.path.pop()
       return range(a,b)<=reach
     }
-    return {w,h,mid,home,grid,blocks,rocks,bridges,river,deck,inside,index,cells,free,nearest,rebuild,walk,find,reachable}
+    return {w,h,mid,home,grid,blocks,rocks,bridges,river,deck,inside,index,cells,free,nearest,rebuild,walk,turn,find,reachable}
   }
   return {create,valley,ages,nations,difficulties,range,dist}
 })()

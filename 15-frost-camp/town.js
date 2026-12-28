@@ -307,7 +307,7 @@ const FrostTown=(()=>{
     function assignGroup(list,targets,job,append=false){
       for(let i=0;i<list.length;i++){
         const u=list[i]
-        if(append&&u.job){
+        if(append&&(u.job||u.commands?.length)){
           u.commands=u.commands||[]
           for(const b of targets)if(u.commands.length<32)u.commands.push({job,id:b.id})
           continue

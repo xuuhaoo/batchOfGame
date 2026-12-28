@@ -631,6 +631,120 @@ test('新攻击命令立即覆盖停令，野战炮与重炮舰在地图边缘�
   }
 })
 
+test('推进点敌军时锁定该单位，点空地时才沿途迎敌',()=>{
+  for(const pointerType of ['mouse','touch']){
+    const g=headless(),{army,s,view,lab}=g
+    g.action('start')
+    army.callWave()
+    s.ai.next=-1
+    const rider=army.spawn(0,'knight',{x:10,y:54})
+    const target=army.spawn(1,'ram',{x:15,y:54})
+    const decoy=army.spawn(1,'sword',{x:10,y:55})
+    target.stance=decoy.stance=3
+    army.reveal()
+    s.selected=[rider.id]
+    Object.assign(view,{hit:()=>null,pick:()=>target,world:()=>({x:15,y:54})})
+    g.key('Space')
+    lab.run.down(180,280,{pointerType});lab.run.up(180,280,{pointerType})
+    g.tick(2.8)
+    assert.equal(rider.job,'attack')
+    assert.equal(rider.target,target.id)
+    assert.ok(target.hp<target.max)
+    assert.equal(decoy.hp,decoy.max)
+    view.pick=()=>null
+    g.key('Space')
+    lab.run.down(180,280,{pointerType});lab.run.up(180,280,{pointerType})
+    assert.equal(rider.job,'attackMove')
+    assert.equal(rider.target,0)
+  }
+})
+
+test('重骑兵、野战炮和重炮舰先转向背后指定目标再出手，不攻击正面诱饵',()=>{
+  for(const type of ['knight','cannon','warship']){
+    const g=headless(),{army,s}=g
+    g.action('start')
+    army.callWave()
+    s.ai.next=-1
+    const unit=army.spawn(0,type,{x:10,y:54})
+    const target=army.spawn(1,type,{x:type==='knight'?9:5,y:54})
+    const bait=army.spawn(1,type,{x:type==='knight'?11:13,y:54})
+    target.stance=bait.stance=3
+    army.reveal()
+    const alignment=()=>Math.cos(unit.heading-Math.atan2(target.y-unit.y,target.x-unit.x))
+    assert.ok(army.visible(target)&&army.visible(bait)&&alignment()<-.95)
+    army.order([unit],target,'attack')
+    let turning=false
+    for(let i=0;i<120&&!unit.shot;i++){
+      g.tick(1/60)
+      if(unit.shot)break
+      if(Math.abs(alignment())<.9)turning=true
+      assert.equal(target.hp,target.max)
+      assert.ok(!s.shots.some(q=>q.source===unit.id))
+    }
+    assert.ok(turning&&unit.shot>0&&alignment()>.99999,type+' 未对准指定目标就出手')
+    if(type!=='knight')assert.equal(s.shots.find(q=>q.source===unit.id)?.target,target.id)
+    g.tick(.55)
+    assert.ok(target.hp<target.max)
+    assert.equal(bait.hp,bait.max)
+  }
+})
+
+test('Shift 队列跳过提前阵亡的目标，在交接空隙追加攻击也会先完成原队列',()=>{
+  for(const type of ['sword','archer','galley']){
+    const g=headless(),{army,s}=g
+    g.action('start')
+    army.callWave()
+    s.ai.next=-1
+    const unit=army.spawn(0,type,{x:10,y:54})
+    const [bait,a,b,c,d]=[11,8,7,14,15].map(x=>army.spawn(1,type,{x,y:54}))
+    for(const v of [bait,a,b,c,d])v.stance=3
+    army.reveal()
+    army.order([unit],a,'attack')
+    army.order([unit],b,'attack',0,true)
+    army.order([unit],c,'attack',0,true)
+    army.harm(b,9999,0,'archer')
+    army.harm(a,9999,0,'archer')
+    g.tick(.08)
+    assert.ok(!unit.job&&unit.commands.length===2)
+    army.order([unit],d,'attack',0,true)
+    g.tick(.08)
+    assert.equal(unit.target,c.id)
+    assert.deepEqual(unit.commands.map(v=>v.id),[d.id])
+    for(let i=0;i<48&&c.hp===c.max;i++)g.tick(.1)
+    assert.ok(c.hp<c.max&&d.hp===d.max)
+    army.harm(c,9999,0,'archer')
+    for(let i=0;i<48&&d.hp===d.max;i++)g.tick(.1)
+    assert.equal(unit.target,d.id)
+    assert.ok(d.hp<d.max)
+    assert.equal(bait.hp,bait.max)
+  }
+})
+
+test('野战炮掉头途中换目标再读档，越过正负 π 时沿短弧瞄准新目标',()=>{
+  const g=headless(),{s,army}=g
+  g.action('start')
+  army.callWave()
+  s.ai.next=-1
+  const gun=army.spawn(0,'cannon',{x:10,y:54})
+  const first=army.spawn(1,'knight',{x:5,y:56}),next=army.spawn(1,'knight',{x:5,y:52})
+  first.stance=next.stance=3
+  army.reveal()
+  army.order([gun],first,'attack')
+  g.tick(.48)
+  army.order([gun],next,'attack')
+  g.tick(.08)
+  assert.ok(gun.heading>Math.PI/2&&gun.heading<Math.PI&&!gun.shot)
+  const h=g.reopen(),u=h.get(gun.id),target=h.get(next.id)
+  assert.equal(u.heading,gun.heading)
+  assert.equal(u.target,target.id)
+  h.tick(.16)
+  const angle=Math.atan2(target.y-u.y,target.x-u.x)
+  assert.ok(angle<-Math.PI/2&&Math.cos(u.heading-angle)>.99999)
+  h.tick(.76)
+  assert.ok(target.hp<target.max)
+  assert.equal(h.get(first.id).hp,first.max)
+})
+
 test('烽火台联动、灭火抢修、兵种克制、冲锋与舰炮岸轰',()=>{
   const g=headless(),{s,town,army}=g
   g.action('start')
