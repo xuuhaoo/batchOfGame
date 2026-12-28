@@ -6,12 +6,12 @@ const FrostView=(()=>{
   const D=.692,angle=.227,co=Math.cos(angle),sn=Math.sin(angle)
   const col=['#1d65a0','#a82d20'],light=['#94d8ff','#ffad90']
   const gold='#efd098',ivory='#f9edce',muted='#bdc2b8',cream='#fff3d3'
-  // Sheet, columns, rows and optional foot pivot within one frame. Portraits
-  // and battlefield figures share the same frame numbers and crop.
+  // Sheet, columns, rows and optional base pivot within one frame.
+  // Uppercase marks the rear elevations of the building sheets.
   const sheets={
     p:['camp',4,3],a:['army',4,4],t:['town',4,4],c:['citadel',4,4],f:['fleet',4,4],d:['wreck',4,4],
-    s:['stride',6,4,.5,.92],l:['labor',5,4,.5,.92],i:['infantry',6,4,.61,.92],
-    h:['cavalry',4,8,.5,.92],r:['ranged',4,4,.58,.92],v:['advance',6,4,.5,.92],m:['support',6,4,.5,.92],
+    P:['backCamp',2,1],T:['backTown',4,4],C:['backCitadel',4,4],
+    h:['cavalry',4,8,.5,.92],r:['ranged',4,4,.58,.92],
     b:['standards',4,4,.125,.9375]
   }
   const images={}
@@ -72,10 +72,8 @@ const FrostView=(()=>{
       const a=imageFor(key)
       if(!a){
         if(!started)return
-        // Only newly encountered art on slow connections can need a stand-in.
-        // Reuse the matching portrait while its action frames are on the way.
-        const temp={h:i%16<4?'a8':'a9',r:i<4?'a6':i<12?'a7':'a14',f:'a15',d:'p6',
-          s:'a0',l:'s0',i:i<12?'a4':'a5',v:'r'+(Math.floor(i/6)*4),m:i<6?'a10':i<12?'a11':i<18?'a2':'s0'}[code[0]]
+        // Toolbar portraits can appear while the reserve sheets are in flight.
+        const temp={h:i%16<4?'a8':'a9',r:i<4?'a6':i<12?'a7':'a14',f:'a15',d:'p6'}[code[0]]
         if(temp)sprite(c,temp,x,y,w,flip,feet)
         return
       }
@@ -191,28 +189,18 @@ const FrostView=(()=>{
       }
       // Re-evaluate on orders and on resume, including a saved mid-build city.
       const anticipate=(type,rank)=>{
+        const base=defs[type]?.art[0]
+        if(base&&base!=='w'&&type!=='trap')queue(sheets[base.toUpperCase()][0],rank-2)
         if(['dock','net','smoke','ice','sails','hull','galley','ballista','warship','transport'].includes(type))queue('fleet',rank)
-        if(['range','workshop','factory','archer','crossbow','musketeer','gunner','bow','powder','cartridges'].includes(type)){
-          queue('ranged',rank);queue('advance',rank-1)
-        }
-        if(['healer','banner','trader','abbey','market','fish'].includes(type))queue('support',rank)
+        if(['range','workshop','factory','musketeer','gunner','powder','cartridges'].includes(type))queue('ranged',rank)
         if(['stable','knight','scout','horsebow','lancer'].includes(type))queue('cavalry',rank)
-        if(['barracks','sword','spear'].includes(type))queue('infantry',rank)
-        if(type==='villager'){queue('stride',rank);queue('labor',rank)}
         if(['market','guild','store','treasury','trader'].includes(type))queue('realm',rank)
         if(['wall','gate','tower','keep','watch','bastion','castle','cannonTower','trap','ram','onager','cannon'].includes(type))queue('wreck',rank)
       }
       anticipate(ui.build,19)
-      // A restored map can start far from home. Prepare the other view
-      // before its first pan, and tools while the villagers approach work.
+      // A restored map can start far from home. Prepare the other view before a pan.
       queue('town',16);queue('standards',16)
-      for(const u of s.units)if(!u.side&&!u.inside){
-        anticipate(u.type,12)
-        if(u.type==='villager'&&u.job){
-          queue('labor',18)
-          if(u.kind==='fish'||g.get(u.target)?.kind==='fish')queue('support',18)
-        }
-      }
+      for(const u of s.units)if(!u.side&&!u.inside)anticipate(u.type,12)
       for(const b of s.buildings)if(!b.side&&b.hp>0){
         if(!b.built)anticipate(b.type,20)
         if(b.queue.length){
@@ -231,7 +219,8 @@ const FrostView=(()=>{
       // ordinary connections. Respect Save-Data on metered networks.
       const connection=navigator.connection
       if(!connection?.saveData&&!/2g/.test(connection?.effectiveType||'')){
-        queue('realm',7);queue('fleet',6);queue('ranged',5);queue('advance',4);queue('wreck',3);queue('support',2)
+        queue('realm',7);queue('fleet',6);queue('ranged',5);queue('wreck',4)
+        queue('backCitadel',3);queue('backTown',2);queue('backCamp',1)
       }
       schedule(55)
     }
@@ -271,10 +260,11 @@ const FrostView=(()=>{
       clampCamera()
     }
     function controls(cmd){
-      const cols=cmd.length>8?Math.ceil(cmd.length/2):cmd.length===6?3:cmd.length>4?4:cmd.length
+      const cols=cmd.length>4?Math.ceil(cmd.length/2):cmd.length
       toolbar.style.gridTemplateColumns='repeat('+cols+',minmax(0,1fr))'
       toolbar.style.gridTemplateRows='repeat('+(cmd.length>4?2:1)+',minmax(0,1fr))'
       toolbar.classList.toggle('few',cmd.length<=4)
+      toolbar.classList.toggle('five',cmd.length===5)
       for(const [i,el] of toolbar.querySelectorAll('[data-glyph]').entries()){
         if(!cmd[i][4])glyph(el)
         if(cmd[i][3]){
@@ -424,40 +414,207 @@ const FrostView=(()=>{
       }
     }
     function wall(c,b,q,size,plan){
-      const stone=b.lv>=2
-      const adjacent=[]
+      const tier=b.lv||1,stone=tier>1,heavy=tier>2
+      const damage=b.built&&b.hp<=b.max*.67?b.hp<b.max*.33?2:1:0
       const neighbor=(x,y)=>{
         if(!map.inside(x,y))return
-        const k=map.index(x,y)
-        const other=plan?.get(k)||map.blocks[k]
+        const k=map.index(x,y),other=plan?.get(k)||map.blocks[k]
+        if(ui.moving&&other?.id===ui.moving)return
         if(FrostTown.joinsWall(other,b.side))return other
       }
-      for(const [i,j] of [[-1,0],[0,-1],[1,0],[0,1],[-1,-1],[1,1],[1,-1],[-1,1]]){
-        const x=b.x+i,y=b.y+j,other=neighbor(x,y)
-        // A diagonal is useful on a slope, but cuts across the inside of
-        // an L or T junction where an orthogonal connection already exists.
-        if(!other||i&&j&&(neighbor(x,b.y)||neighbor(b.x,y)))continue
-        // Two neighbouring wall cells each draw half of the joint. A gate,
-        // tower or existing end post doesn't draw the other half of a ghost.
-        const span=other.type!=='wall'?.58:plan&&other.id?1:.53
-        adjacent.push(screen({x:b.x+i*span,y:b.y+j*span}))
-      }
-      if(!adjacent.length)for(const i of [-.46,.46])adjacent.push(screen({x:b.x+i,y:b.y}))
-      const h=size*(.59+b.lv*.15)
-      for(const a of adjacent){
-        const dx=a.x-q.x,dy=a.y-q.y,n=Math.max(3,Math.ceil(Math.hypot(dx,dy)/(.18*size)))
-        for(let i=0;i<=n;i++){
-          const t=i/n,x=q.x+dx*t,y=q.y+dy*t,raise=h*(.94+(i%2)*.06)
-          line(c,x,y,x,y-raise,stone?'#3a3b38':'#433227',size*.27)
-          line(c,x-size*.02,y-size*.07,x-size*.02,y-raise,stone?i%2?'#8b8b83':'#999993':i%2?'#826447':'#8c7053',size*.205)
-          if(stone){
-            for(let k=.17;k<.8;k+=.28)line(c,x-size*.1,y-h*k,x+size*.1,y-h*k,'#373932b0',.74)
-          }
-          oval(c,x,y-raise,size*.12,size*.089,'#e9f1f1','#666556',.55)
+      // Two cells own one joint. Cap a free end, meet a gate just inside
+      // its jamb, and take the whole span to an existing wall in a preview.
+      let key=tier*3+damage,nearTower=false
+      const spans=[]
+      for(const [i,j] of [[1,0],[0,1],[1,1],[-1,1]]){
+        let left=0,right=0
+        for(const sign of [-1,1]){
+          const x=b.x+i*sign,y=b.y+j*sign,t=neighbor(x,y)
+          const skip=!t||i&&j&&(neighbor(x,b.y)||neighbor(b.x,y))
+          const v=skip?0:t.type!=='wall'?.58:plan&&t.id?1:.53
+          if(v===.58)nearTower=true
+          if(sign<0)left=v
+          else right=v
+          key=key*4+(v===0?0:v===.53?1:v===.58?2:3)
         }
-        line(c,q.x,q.y-h*.7,q.x+dx,q.y+dy-h*.7,stone?'#535752':'#503720',size*.087)
+        if(left||right)spans.push([i,j,-left,right])
       }
-      if(b.lv===3)flag(c,q.x,q.y-h*.95,size*.53,b.side,b.id)
+      const isolated=!spans.length
+      if(isolated){
+        const alongY=b.dir&1
+        spans.push([1-alongY,alongY,-.46,.46])
+        key=-key-alongY
+      }
+      const dressed=(b.x+b.y)&1
+      const height=heavy?.932:stone?.793:.696,thick=heavy?.284:stone?.229:.182
+      // Nearby walls have identical silhouettes. Render their boards and
+      // masonry once in the fixed orthographic projection, including snow,
+      // then composite the whole section with one uniform preview opacity.
+      const cache=wall.cache??=new Map()
+      key=key*2+dressed
+      let piece=cache.get(key)
+      if(!piece){
+        const r=rng(key+924),unit=126
+        let lo=-.47,hi=.47,top=-1.29,foot=.367
+        const runs=spans.map(([i,j,a,z])=>{
+          const n=Math.hypot(i,j),u=(i*co-j*sn)/n,v=(i*sn+j*co)/n
+          const l=(a||-.192)*n,h=(z||.192)*n
+          for(const d of [l,h]){
+            lo=Math.min(lo,u*d-.382);hi=Math.max(hi,u*d+.382)
+            top=Math.min(top,v*d*D-height-.505);foot=Math.max(foot,v*d*D+.352)
+          }
+          return u>0?[u,v,l,h]:[-u,-v,-h,-l]
+        }).sort((a,z)=>a[1]*(a[2]+a[3])-z[1]*(z[2]+z[3]))
+        const ash=['#766f67','#8c8781','#9c9891','#7e7974','#847d74','#98958e']
+        const pine=['#805337','#6f482c','#96613e','#895e40','#69442c']
+        const img=layer(ctx=>{
+          ctx.translate(-lo,-top)
+          // In local coordinates the wall runs along +s, its near face
+          // is at t=thick. Vertical faces and the crown use the same corners.
+          for(const [u,v,l,h] of runs){
+            const point=(s,t,y)=>[s*u-t*v,(s*v+t*u)*D-y]
+            const block=(a,z,w,base,cap,face,side,snow,inside=-w)=>{
+              const end=v>0?z:a
+              path(ctx,[...point(end,inside,base),...point(end,w,base),...point(end,w,cap),...point(end,inside,cap)],side)
+              path(ctx,[...point(a,w,base),...point(z,w,base),...point(z,w,cap),...point(a,w,cap)],face)
+              path(ctx,[...point(a,w,cap),...point(z,w,cap),...point(z,inside,cap),...point(a,inside,cap)],snow)
+            }
+            const face=(x,y,wx,wy,span,shaded)=>{
+              if(Math.abs(wx)<.04)return
+              ctx.save();ctx.transform(wx,wy*D,0,1,x,y)
+              ctx.fillStyle=stone?'#444141':'#3e2d25'
+              ctx.fillRect(0,-height,span,height)
+              if(stone){
+                const rows=heavy?7:6,rh=height/rows
+                for(let row=0;row<rows;row++){
+                  const y=-(row+1)*rh
+                  for(let a=0,z;a<span;a=z){
+                    z=Math.min(span,a+(a===0&&row%2?.126:.207)+r()*.12)
+                    if(span-z<.078)z=span
+                    rect(ctx,a+.006,y+.005,z-a-.012,rh-.012,.009,ash[Math.floor(r()*ash.length)])
+                    line(ctx,a+.014,y+.013,z-.013,y+.013,'#f7e7cc62',.012)
+                    line(ctx,a+.014,y+rh-.017,z-.008,y+rh-.018,'#43393777',.016)
+                    if(r()>.68)line(ctx,a+.026,y+rh*.52,a+(z-a)*.65,y+rh*.46,'#513d3542',.009)
+                  }
+                }
+                ctx.fillStyle=grad(ctx,-height,0,'#3c374398','#4b394307','#362f3339','#312625aa')
+                ctx.fillRect(0,-height,span,height)
+                if(heavy){
+                  rect(ctx,0,-height*.78,span,.055,0,'#473934')
+                  rect(ctx,0,-height*.76,span,.029,0,'#ab8c65')
+                }
+              }else{
+                const count=Math.max(2,Math.round(span/.139)),w=span/count
+                for(let j=0;j<count;j++){
+                  const a=j*w
+                  rect(ctx,a+.009,-height,w-.019,height,0,pine[Math.floor(r()*pine.length)])
+                  rect(ctx,a+.016,-height,w*.22,height,0,'#edcc9257')
+                  rect(ctx,a+w*.721,-height,w*.18,height,0,'#35261e66')
+                  line(ctx,a+.39*w,-height*(.6+r()*.37),a+.5*w,-height*r()*.41,'#382316ad',.011)
+                  if(r()<.6)oval(ctx,a+.56*w,-height*(.31+.34*r()),w*.089,.024,'#4d3329')
+                }
+                ctx.fillStyle=grad(ctx,-height,0,'#38241cc2','#27191d11','#67544405','#352927ce')
+                ctx.fillRect(0,-height,span,height)
+                // A scarfed diagonal brace sits behind both iron-bound rails.
+                for(let i=0,n=Math.max(1,Math.round(span/.55));i<n;i++){
+                  const a=i*span/n,z=(i+1)*span/n,tilt=(i+dressed)%2
+                  line(ctx,a,tilt?-.127:-.533,z,tilt?-.533:-.127,'#39251e',.106)
+                  line(ctx,a,tilt?-.129:-.535,z,tilt?-.535:-.129,'#946844',.074)
+                  line(ctx,a,tilt?-.148:-.554,z,tilt?-.554:-.148,'#be967058',.015)
+                }
+                for(const k of [.153,.53]){
+                  rect(ctx,0,-k-.051,span,.112,0,'#392922')
+                  rect(ctx,0,-k-.04,span,.071,0,'#725239')
+                  rect(ctx,0,-k-.045,span,.016,0,'#c8ad8d')
+                  for(let i=0;i<count;i+=2)dot(ctx,(i+.49)*w,-k,.018,'#302d2a','#cbaf87',.006)
+                }
+              }
+              if(shaded)rect(ctx,0,-height,span,height,0,'#20233358')
+              if(damage&&span>.25){
+                const x=span*(dressed?.734:.269),y=-height
+                oval(ctx,x,-height*.676,.153,.237,damage===2?'#211e2399':'#2a21215f')
+                const cut=[x,y,x-.044,y+.13,x+.072,y+.246,x-.028,y+.321,x+.044,y+.46]
+                if(damage===2)cut.push(x-.03,-.152,x+.008,-.04)
+                path(ctx,cut,null,'#ccbaa997',.045,false)
+                path(ctx,cut,null,'#271f22',.025,false)
+                path(ctx,[x+.07,y+.246,x+.113,y+.232,x+.145,y+.279],null,'#271f22',.019,false)
+              }
+              ctx.restore()
+            }
+            const end=v>0?h:l
+            // Project the toe of the wall onto the snow. It needs a narrow
+            // contact shadow in addition to the building's broad soft shadow.
+            for(const [a,z,w] of [[l,h,thick],[end,end,-thick]]){
+              const p=point(a,w,0),q=point(z,thick,0)
+              line(ctx,...p,...q,'#443f4636',.153)
+              line(ctx,...p,...q,'#241e286d',.077)
+            }
+            face(...point(end,-thick,0),-v,u,thick*2,true)
+            face(...point(l,thick,0),u,v,h-l,v<-.4)
+            if(stone)block(l,h,thick+.027,0,.097,'#605a55','#464347','#847d73',thick)
+            block(l,h,thick+.021,height-.078,height,stone?'#857c72':'#553920',stone?'#534f51':'#452e20','#aba29a')
+            const snow=(a,z,w,y,inner=-w)=>{
+              const front=point(a,w,y),back=point(a,inner,y)
+              const ice=ctx.createLinearGradient(...front,...back)
+              ice.addColorStop(0,'#abb7c7');ice.addColorStop(.52,'#e3e8f0');ice.addColorStop(1,'#c5cbd4')
+              block(a,z,w,y,y+.024,'#7a8595','#677180',ice,inner)
+              for(let i=a+.022;i<z-.016;i+=.034+r()*.055){
+                const [x,v]=point(i,w,y+.022)
+                oval(ctx,x,v,.026+r()*.023,.009+r()*.017,r()>.5?'#ced5e0':'#b2bdcc')
+              }
+              for(let i=0;i<(w-inner)*(z-a)*315;i++){
+                const [x,v]=point(a+r()*(z-a),inner+r()*(w-inner),y+.025)
+                oval(ctx,x,v,.01+r()*.019,.004+r()*.011,r()<.5?'#edf1f755':'#46506636')
+              }
+            }
+            snow(l,h,thick+.023,height)
+            if(stone){
+              const m=Math.max(1,Math.round((h-l)/.42)),p=(h-l)/m
+              for(let j=0;j<m;j++){
+                if(damage&&(j===dressed%m||damage>1&&j===m-1))continue
+                const a=l+p*(j+.233),z=l+p*(j+.778),y=height+(heavy?.194:.176)
+                block(a,z,thick-.021,height+.021,y,'#726b66','#444148','#938e85',-.081)
+                block(a-.009,z+.009,thick+.004,y-.04,y,'#534f50','#46464c','#a1a7af',-.095)
+                snow(a-.014,z+.014,thick+.011,y,-.102)
+              }
+            }
+            if(heavy||!stone){
+              const w=thick+(heavy?.088:.045),a=heavy?.094:.061,h=height+(heavy?.033:.031)
+              block(-a,a,w,0,h,heavy?'#817465':'#785133',heavy?'#534e4b':'#472d23','#917966',thick-.015)
+              if(heavy)for(let y=.13;y<h-.03;y+=.135)line(ctx,...point(-a,w,y),...point(a,w,y),'#3e3939',.011)
+              else line(ctx,...point(-a*.78,w,.068),...point(-a*.78,w,h-.028),'#d09a5ca2',.023)
+              for(const f of [.178,h-.136]){
+                block(-a-.009,a+.009,w+.009,f-.023,f+.034,'#423d38','#312f32','#a49274',thick)
+                dot(ctx,...point(0,w+.01,f+.009),.015,'#c6ae86')
+              }
+              snow(-a-.014,a+.014,w+.012,h,thick-.024)
+            }
+            for(let i=l+.015;i<h;i+=.021+r()*.086){
+              const [x,y]=point(i,thick+.038,r()*.058)
+              oval(ctx,x,y,.028+r()*.044,.015+r()*.019,r()<.54?'#65616c83':'#b7becbc7')
+              dot(ctx,x+.005,y-.009,r()*.016,'#efeff3b3')
+            }
+          }
+          // Worn faces and windblown flecks share a small fixed grain.
+          const grain=wall.grain??=layer(o=>{
+            const p=o.createImageData(64,64),a=rng(1709)
+            for(let i=0;i<p.data.length;i+=4){
+              const tone=a()<.49?17:240
+              p.data[i]=p.data[i+1]=p.data[i+2]=tone;p.data[i+3]=a()**2*76
+            }
+            o.putImageData(p,0,0)
+          },64,64,1)
+          ctx.resetTransform();ctx.globalCompositeOperation='source-atop'
+          ctx.fillStyle=ctx.createPattern(grain,'repeat')
+          ctx.fillRect(0,0,ctx.canvas.width,ctx.canvas.height)
+        },hi-lo,foot-top,unit)
+        piece={img,lo,top,width:hi-lo,height:foot-top}
+        if(cache.size>=56)cache.delete(cache.keys().next().value)
+        cache.set(key,piece)
+      }
+      c.drawImage(piece.img,q.x+piece.lo*size,q.y+piece.top*size,piece.width*size,piece.height*size)
+      if(heavy&&!damage&&!nearTower&&(isolated||(b.x+2*b.y)%5===0))
+        flag(c,q.x,q.y-height*size,size*.68,b.side,b.id||0)
     }
     function damageRow(b){
       if(['center','abbey','wonder','university','priory'].includes(b.type))return 0
@@ -520,33 +677,61 @@ const FrostView=(()=>{
       }
       if(t<4.3&&v.type!=='wall')burn(c,q.x,y-k*.18,k*.51,v.id,Math.min(1,(4.3-t)/3))
     }
+    // The two illustrated elevations retain the same footprint. The atlas
+    // contains both left- and right-facing entrances, so choose the correct
+    // handedness before placing the flag and chimney on the roof.
+    function elevation(c,b,q,y,size){
+      const code=defs[b.type].art,dir=b.dir||0,upper=dir===1||dir===2
+      const rear=code[0].toUpperCase(),i=+code.slice(1)
+      const back=upper&&imageFor(sheets[rear][0])
+      const right=back?rear==='T'||code==='c0'||code==='c15'||code==='p3':rear==='C'&&i<10||code==='p2'
+      const flip=right!==(dir===2||dir===3)
+      let art=back?rear+(rear==='P'?i-2:i):code
+      const health=b.hp/b.max
+      if(b.built&&health<=.76){
+        const stage=health<.24?2:health<=.52?1:0
+        if((['center','house','tower','keep','castle','bastion'].includes(b.type)||stage>0&&b.type!=='farm')&&imageFor('wreck'))art='d'+(damageRow(b)+stage)
+      }
+      sprite(c,art,q.x,y,size,flip)
+      return (flip?-1:1)*(back&&code==='c0'?-1:1)
+    }
+    function entrance(c,b,color){
+      const front=FrostTown.fronts[b.dir||0],extent=b.size*.5+.27
+      const p=screen({x:b.x+front.x*extent,y:b.y+front.y*extent})
+      const a=angle+Math.PI*.5*((b.dir||0)+1),r=clamp(scale*.23,7,16)
+      c.save();c.translate(p.x,p.y);c.rotate(Math.atan2(Math.sin(a)*D,Math.cos(a)))
+      path(c,[r,0,-r*.62,-r*.74,-r*.26,0,-r*.62,r*.74],color,'#211b15',2.5)
+      path(c,[r*.72,0,-r*.33,-r*.48,-r*.1,0,-r*.33,r*.48],color,'#fff7da',.88)
+      c.restore()
+    }
+    function stakes(c,b){
+      const d=FrostTown.fronts[b.dir||0],t=scale
+      for(let i=-1;i<2;i++){
+        const at=screen({x:b.x+d.y*i*.27,y:b.y-d.x*i*.27})
+        const dx=(d.x*co-d.y*sn)*t*.19,dy=(d.x*sn+d.y*co)*t*.19*D
+        line(c,at.x-dx,at.y-dy,at.x+dx,at.y+dy-t*.48,'#563726',t*.12)
+        line(c,at.x+dx,at.y+dy,at.x-dx,at.y-dy-t*.36,'#876749',t*.1)
+        dot(c,at.x+dx,at.y+dy-t*.48,t*.055,'#e9e2c9')
+      }
+    }
     function architecture(c,b,q,selected){
       const d=defs[b.type],t=scale,k=t*b.size,mini=b.size===1
       const size=(mini?b.type==='gate'?1.67:1.85:b.size*1.21)*t
       const y=q.y+k*.29
       c.save()
       c.drawImage(shadow,q.x-k*.64,q.y-k*.29,k*1.43,k*.81)
-      if(!b.built){
+      if(ui.moving===b.id)c.globalAlpha=.36
+      else if(!b.built){
         c.globalAlpha=.44+b.work*.43
         outline(c,b,'#d7b270','#7d694a66')
       }
       if(b.type==='wall')wall(c,b,q,t)
-      else if(b.type==='trap'){
-        for(let i=-1;i<2;i++){
-          line(c,q.x+t*i*.25,q.y+t*.16,q.x+t*(i*.25+.19),q.y-t*.32,'#563726',t*.11)
-          line(c,q.x+t*i*.25,q.y-t*.3,q.x+t*(i*.25+.16),q.y+t*.17,'#765436',t*.086)
-        }
-      }else{
-        let art=d.art
-        const health=b.hp/b.max
-        if(b.built&&health<=.76){
-          const stage=health<.24?2:health<=.52?1:0
-          if((['center','house','tower','keep','castle','bastion'].includes(b.type)||stage>0&&b.type!=='farm')&&imageFor('wreck'))art='d'+(damageRow(b)+stage)
-        }
-        sprite(c,art,q.x,y,size)
+      else if(b.type==='trap')stakes(c,b)
+      else{
+        const side=elevation(c,b,q,y,size)
         if(b.built){
           if(['center','castle','barracks','tower','cannonTower','bastion','wonder','stable','gate','keep'].includes(b.type))
-            flag(c,q.x+size*.19,y-size*.59,size*.46,b.side,b.id)
+            flag(c,q.x+side*size*.19,y-size*.59,size*.46,b.side,b.id)
           if(b.type==='gate'){
             const active=b.open?'通':b.locked?'锁':''
             if(active)label(c,active,q.x,q.y-5,12,gold,'center',28,800,'#1c150f')
@@ -555,7 +740,7 @@ const FrostView=(()=>{
             for(let i=0;i<5;i++){
               const f=(time*.28+b.id*.764+i*.2)%1
               c.globalAlpha=(1-f)*.34
-              const x=q.x+size*(.14+f*f*.34),yy=y-size*(.75+f*.45)
+              const x=q.x+size*(side*.14+f*f*.34),yy=y-size*(.75+f*.45)
               oval(c,x,yy,size*(.027+f*.078),size*(.036+f*.082),'#f9f8ef')
             }
             c.globalAlpha=1
@@ -593,22 +778,18 @@ const FrostView=(()=>{
     // Interpolate the same world pose for drawing, depth, picking and shadows.
     const motion=new WeakMap(),origins=new WeakMap()
     const shadow=layer(c=>dot(c,32,32,32,rad(c,32,32,32,'#1520319c','#23354f5c','#29364a00')),64,64,1)
-    const volleys={archer:0,crossbow:1,musketeer:2}
-    const releasePoints=[[.379,-.656],[.462,-.678],[.495,-.656]]
-    const workCycles=[
-      {seconds:1.12,x:.42,y:.24,chip:'#bd8a51'}, // log
-      {seconds:1.32,x:.36,y:.02,chip:'#c2c8cc'}, // ore
-      {seconds:1.58,x:.37,y:.05},                // berry or crop
-      {seconds:.92,x:.37,y:.18,chip:'#e0b870'}   // hammer
-    ]
+    const workCycles={
+      wood:[1.12,'#cca066'],mine:[1.32,'#c2c8cc'],food:[1.58],fish:[2.48],
+      build:[.92,'#e6b15e'],repair:[.98,'#ffcd73']
+    }
     let blend=1,simTime=0,stepTime=0
     function track(dt=0){
       stepTime=dt
       for(const u of s.units){
         let a=motion.get(u)
         if(!a){
-          a={x:u.x,y:u.y,face:u.face,distance:0,seed:u.id*.61803399%1,
-            yaw:angle+(u.heading??0),speed:0,turn:0,accel:0}
+          a={x:u.x,y:u.y,distance:0,seed:u.id*.61803399%1,yaw:angle+u.heading,
+            speed:0,turn:0,accel:0,effort:0,load:0}
           motion.set(u,a)
         }
         const dx=u.x-a.x,dy=u.y-a.y
@@ -616,82 +797,61 @@ const FrostView=(()=>{
         const continuous=!a.inside&&!u.inside&&dx*dx+dy*dy<.36
         a.dx=continuous?dx:0;a.dy=continuous?dy:0
         a.x=u.x;a.y=u.y;a.inside=u.inside
-        a.step=u.walking&&!u.work?Math.hypot(a.dx,a.dy):0
+        a.step=u.walking?Math.hypot(a.dx,a.dy):0
         a.distance+=a.step
-        if(u.work&&(!a.working||a.target!==u.target||a.job!==u.job)){
-          // Keep the crew's stagger even after dropping off a load, or
-          // restoring a save. Adjacent axes never strike in unison.
-          const earlier=s.units.filter(v=>v.id<u.id&&v.job===u.job&&v.target===u.target).length
-          a.offset=(u.target*.61803399+earlier*.42)%1
-          a.tempo=.94+u.target%9*.016
-        }
-        a.working=u.work;a.target=u.target;a.job=u.job
-        const aim=u.work?u.target:!u.walking&&(u.block||u.focus)
-        const p=u.type==='healer'&&u.shot?s.fx.find(v=>v.kind==='heal'&&v.source===u.id):aim&&g.get(aim)
-        const toward=p?(p.x-u.x)*co-(p.y-u.y)*sn:a.dx*co-a.dy*sn
-        if(p||a.step>.001){
-          if(Math.abs(toward)>.001)a.face=Math.sign(toward)
-        }else if(u.shot>0)a.face=u.face
-        if(!FrostModels.sizes[u.type]||!dt)continue
-        // Interpolate the simulation bearing, independent of separation
-        // pushes, water drift and where the camera happens to be looking.
+        // The simulation owns the bearing. Interpolate across ticks without
+        // interpreting water drift or crowd separation as a change of course.
         a.turn=u.heading+angle-a.yaw
         a.yaw+=a.turn
-        const speed=clamp(a.step/(u.speed*dt),0,1)
-        a.accel=(speed-a.speed)*(1-Math.exp(-dt*(u.boat?7:13)))
-        a.speed+=a.accel
-        if(u.shot>0&&!(a.shot>0))a.fired=s.time
-        a.shot=u.shot
+        if(dt){
+          const speed=clamp(a.step/(u.speed*dt),0,1)
+          a.accel=(speed-a.speed)*(1-Math.exp(-dt*(u.boat?7:13)))
+          a.speed+=a.accel
+        }
+        if(u.shot>0&&!(a.shot>0)){
+          a.fired=s.time;a.lowerUntil=0
+        }else if(a.ready&&(u.aim?.ready??Infinity)>a.ready){
+          // A cancelled shot retraces the draw without crossing the release
+          // pose. A new target can take over mid-motion without a pose jump.
+          const raised=clamp(1-(a.ready-s.time)/.268,0,.998)
+          a.lowerUntil=Math.max(a.lowerUntil||0,s.time+raised*.23)
+        }
+        a.shot=u.shot;a.ready=u.aim?.ready
+        if(u.type!=='villager')continue
+        const p=u.work&&g.get(u.target)
+        const work=p&&(u.job==='gather'?(u.kind==='gold'||u.kind==='stone'?'mine':u.kind):u.job)
+        if(workCycles[work]&&(!a.working||a.target!==u.target||a.work!==work)){
+          // Start a fresh stroke when a builder moves to a new wall section.
+          // Stagger nearby workers by both their rhythm and their starting pose.
+          a.work=work;a.target=u.target;a.farm=p.type==='farm'
+          a.started=s.time;a.offset=a.seed*.26
+          a.tempo=(.93+a.seed*.14)/workCycles[work][0]
+          a.impact=null
+        }
+        a.working=!!workCycles[work]
+        if(a.working){
+          const ratio=FrostModels.sizes.villager[2]
+          const edge=FrostMap.range(u,p)
+          a.reach=(edge-(work==='mine'?.18:work==='food'?.12:.055))/ratio
+          if(work==='fish')a.water={x:p.x,y:p.y}
+        }
+        const weight=u.load/(s.factions[u.side].tech.handcart?22:14)
+        if(weight)a.cargo=u.kind
+        a.deltaLoad=dt?clamp(weight-a.load,-dt*5,dt*5):weight
+        a.load+=a.deltaLoad
+        const goal=+a.working
+        a.easing=dt?clamp(goal-a.effort,-dt*4.8,dt*4.8):goal
+        a.effort+=a.easing
+        if(!a.effort&&!a.easing)a.work=''
+        if(!a.load&&!a.deltaLoad)a.cargo=''
       }
     }
     function fighter(c,u,q,selected){
-      const {type,side}=u,d=units[type],a=motion.get(u)
-      const face=a?.face||u.face,seed=a?.seed||0
-      const walk=!api.reduced&&u.walking&&!u.work
-      const distance=a?a.distance-a.step*(1-blend):0
-      const idle=api.reduced?0:(time*(.22+seed*.052)+seed)%1
-      const shot=api.reduced?0:u.shot,aim=u.focus||u.block
-      const strike=shot>.24?3:shot>.12?4:shot>0?5:aim&&!api.reduced&&u.cool<.3?u.cool<.12?2:1:0
-      const stride=u.load>0?.82:.94
-      const step=walk?Math.floor((distance/stride+seed)*6)%6:2
-      let code=d.art,k=1.32,contact=0,tool
-      const pose=q.pose
-      if(pose){
-        if(a)a.muzzle=pose.muzzle
-        k=d.role==='rider'?1.52:type==='boat'?1.44:type==='warship'?2.62:u.boat||type==='trader'?2.1:type==='gunner'?1.94:1.7
-      }else if(type==='villager'){
-        k=1.18
-        if(u.work){
-          const age=simTime*(a?.tempo||1)
-          if(u.job==='gather'&&u.kind==='fish'){
-            const p=api.reduced?.5:(age*.5+(a?.offset||0))%1
-            k=1.34
-            code='m'+(18+(p<.13?0:p<.23?1:p<.63?2:p<.75?3:p<.89?4:5))
-          }else{
-            const row=u.job==='build'||u.job==='repair'?3:u.kind==='wood'?0:u.kind==='food'?2:1
-            tool=workCycles[row]
-            const p=api.reduced?0:(age/tool.seconds+(a?.offset||0))%1
-            // A held backswing, short contact, then a slower recovery.
-            const frame=row===2?(p<.17?0:p<.35?1:p<.61?2:p<.77?3:4):(p<.23?0:p<.47?1:p<.56?2:p<.75?3:4)
-            code='l'+(row*5+frame)
-            if(tool.chip&&p>.56&&p<.84)contact=(p-.56)/.28
-          }
-        }else if(aim||shot)code='l'+(strike===5?0:Math.min(4,strike))
-        else if(u.load>.01)code='s'+((u.kind==='wood'?12:18)+step)
-        else if(walk)code='s'+(6+step)
-        else code='s'+(idle<.38?0:idle<.48?1:idle<.58?2:idle<.7?3:idle<.9?4:5)
-      }else if(type==='spear'||type==='sword'){
-        code='i'+((type==='spear'?12:0)+(walk?step:6+strike))
-      }else if(type in volleys){
-        const row=volleys[type]
-        k=1.3
-        if(a&&u.shot)a.muzzle={x:face*releasePoints[row][0],y:releasePoints[row][1]}
-        code=walk?'v'+(row*6+step):'r'+(row*4+(shot>.21?2:!api.reduced&&u.cool>d.cool*.4?3:aim?1:0))
-      }else if(type==='healer'||type==='banner'){
-        k=type==='banner'?1.45:1.28
-        const frame=walk?step:shot>.18?4:shot>0?5:aim&&strike?1:2
-        code='m'+((type==='healer'?0:6)+frame)
-      }
+      const {type,side}=u,d=units[type],a=motion.get(u),pose=q.pose
+      const seed=a?.seed||0
+      if(a)a.muzzle=pose.muzzle
+      const foot=!u.boat&&d.role!=='rider'&&d.role!=='siege'&&type!=='gunner'&&type!=='trader'
+      const k=foot?(type==='banner'?1.44:1.17):d.role==='rider'?1.52:type==='boat'?1.44:type==='warship'?2.62:u.boat||type==='trader'?2.1:type==='gunner'?1.94:1.7
       const size=Math.max(15,scale*k),x=q.x,y=q.y
       if(u.boat){
         // Clip against the actual timber deck, keeping the exposed bow and
@@ -702,10 +862,15 @@ const FrostView=(()=>{
           c.rect(b.x-b.half,b.y-b.length,b.half*2,b.length*2)
         c.restore();c.clip('evenodd')
       }
-      if(pose){
+      {
         c.save();c.translate(x,y);c.scale(size,size*D);c.rotate(pose.yaw)
-        const wide=type==='trader'||u.boat?.67:.52
-        c.drawImage(shadow,-wide,-.24,wide*2,.48)
+        const wide=foot?.28:type==='trader'||u.boat?.67:.52,depth=foot?.18:.24
+        c.drawImage(shadow,-wide,-depth,wide*2,depth*2)
+        if(pose.work==='build'||pose.work==='repair'){
+          c.globalAlpha=pose.effort*.74
+          const bench=clamp(pose.reach,.776,1.04)*FrostModels.sizes.villager[2]*scale/size
+          c.drawImage(shadow,bench-.22,-.31,.44,.62)
+        }
         if(type==='trader')for(const offset of [-.39,.29])c.drawImage(shadow,offset-.28,-.19,.56,.38)
         if(u.boat&&!api.reduced){
           const v=pose.speed
@@ -721,29 +886,38 @@ const FrostView=(()=>{
           }
         }
         c.restore()
-      }else{
-        const radius=size*(walk?.28:.245)
-        c.drawImage(shadow,x-radius*.9,y-radius*.29,radius*2,radius*.58)
       }
       if(selected||side||ui.colors){
         oval(c,x,y,size*.37,size*.169,selected?'#e9b24045':col[side]+'33',selected?'#ffda79':col[side],selected?2.3:ui.colors?2:1.1)
       }
-      if(tool===workCycles[3])sprite(c,'b12',x+face*size*tool.x,y,size*.51,false,true)
-      else if(tool&&u.load>2){
-        const prop=u.kind==='wood'?'b13':u.kind==='gold'?'b14':u.kind==='food'?'b15':null
-        if(prop)sprite(c,prop,x-face*size*.26,y-size*.025,size*.28,false,true)
-      }
-      if(pose){
-        const {atlas,u:ox,v:oy,tile,width,lift}=pose
-        c.drawImage(atlas,ox,oy,tile,tile,x-width*.5,y-width*.5-lift,width,width)
-      }else sprite(c,code,x,y,size,face===1,true)
+      const {atlas,u:ox,v:oy,tile,width,lift}=pose
+      c.drawImage(atlas,ox,oy,tile,tile,x-width*.5,y-width*.5-lift,width,width)
       if(u.boat)c.restore()
-      if(contact&&images.labor){
-        for(let j=0;j<3;j++){
-          const dx=tool.x-(.22+.062*j)*contact
-          const dy=tool.y+(.48+j*.15)*contact-.88*contact*contact
-          if(dy<=0)continue
-          dot(c,x+face*size*dx,y-dy*size,Math.max(.63,size*.017)*(1-contact*.63),tool.chip)
+      if(pose.contact&&pose.effort>.4&&!api.reduced){
+        const {work,phase,contact}=pose
+        if(work==='fish'){
+          const tip={x:x+contact.x*scale,y:y+contact.y*scale},pool=screen(a.water)
+          const cast=clamp((phase-.21)*5,0,1)*clamp((1-phase)*4.5,0,1)*pose.effort
+          const fx=mix(tip.x,pool.x,cast),fy=mix(tip.y+scale*.27,pool.y,cast)+scale*.033*Math.sin(time*6)
+          c.beginPath();c.moveTo(tip.x,tip.y)
+          c.quadraticCurveTo((tip.x+fx)*.5,(tip.y+fy)*.5+scale*.13,fx,fy)
+          c.strokeStyle='#493626bd';c.lineWidth=.84;c.stroke()
+          if(cast>.96)oval(c,fx,fy,scale*.11,scale*.043,null,'#e5faffc4',.9)
+          dot(c,fx,fy,Math.max(1.25,scale*.034),'#cc542a','#ffdfa7',.75)
+        }else if(workCycles[work][1]){
+          // Chips leave the blade's projected point of impact and stay there
+          // as the tool recoils or the camera moves.
+          const progress=(phase-.56)/.28
+          if(progress<=0)a.impact=null
+          else if(progress<1){
+            const hit=a.impact??=contact
+            for(let j=0;j<4;j++){
+              const t=progress*(.85+j*.08),roll=seed*12+j*2.32
+              const dx=hit.x+Math.cos(roll)*(.19+j*.054)*t
+              const dy=hit.y-(.64+.22*Math.sin(roll))*t+t*t*.89
+              dot(c,x+dx*scale,y+dy*scale,Math.max(.76,scale*.019)*(1-t*.74),workCycles[work][1])
+            }
+          }
         }
       }
       if(u.flash>.14)oval(c,q.x,q.y-size*.41,size*.21,size*.32,'#f8946499')
@@ -753,13 +927,13 @@ const FrostView=(()=>{
       }
       if(u.type==='transport')label(c,g.fishing.passengers(u).filter(v=>v.inside).length+'/6',q.x,q.y+4,11,gold,'center',44,800,'#1a2426')
       if(soldier(u)||selected||ui.colors){
-        const ay=y-size*1.02
+        const ay=y-size*1.02-(type==='villager'?scale*.27:0)
         if(selected||side||u.hp<u.max||ui.colors)stripe(c,q.x-size*.31,ay,size*.62,ui.colors?5:4.3,u.hp/u.max,ui.colors?side?'#fb4624':'#2cd5ff':side?'#dd674c':'#75bde2')
         else rect(c,q.x-4,ay,8,2.4,0,col[0],'#e0d3b2',.58)
       }else if(!side&&!u.job&&u.type==='villager'){
         label(c,'!',q.x,y-size-3,15,'#ffe38c','center',16,800,'#593c1d')
       }else if(u.hp<u.max)stripe(c,q.x-size*.31,y-size,size*.62,4.4,u.hp/u.max,side?'#df7350':'#4898c4')
-      picks.push({v:u,x:q.x,y:q.y-(pose?pose.lift:size*.39),w:Math.max(13,size*(pose?.48:.37)),h:Math.max(16,size*.54),weight:-.18})
+      picks.push({v:u,x:q.x,y:q.y-(foot?size*.37:pose.lift),w:Math.max(13,size*(foot?.34:.48)),h:Math.max(16,size*.54),weight:-.18})
     }
     function resource(c,n,q,selected){
       const t=scale,code={wood:'p4',food:'c14',gold:'c12',stone:'c13'}[n.kind]
@@ -811,10 +985,22 @@ const FrostView=(()=>{
           let attack=0
           if(!api.reduced){
             if(since<.36)attack=.5+.5*since/.36
-            else if(v.aim)attack=.5*clamp(1-(v.aim.ready-simTime)/.268,0,1)
+            else{
+              const lift=v.aim?1-(v.aim.ready-simTime)/.268:0
+              attack=.5*clamp(Math.max(lift,((a?.lowerUntil||0)-simTime)/.23),0,.998)
+            }
           }
           q.pose={id:v.id,type:v.type,side:v.side,yaw:a?a.yaw-a.turn*n:angle+v.heading,
             distance:distance+seed*2,speed,time:api.reduced?0:simTime+seed*6,attack,health:v.hp/v.max}
+          if(v.type==='villager'&&a){
+            const pose=q.pose
+            pose.cargo=a.cargo;pose.load=a.load-a.deltaLoad*n
+            if(a.work){
+              pose.work=a.work;pose.farm=a.farm;pose.reach=a.reach
+              pose.effort=a.effort-a.easing*n
+              pose.phase=api.reduced?.56:((simTime-a.started)*a.tempo+a.offset)%1
+            }
+          }
           poses.push(q.pose)
         }
         list.push({v,q,kind,z:q.y+extra})
@@ -895,13 +1081,23 @@ const FrostView=(()=>{
         }
         else oval(c,q.x,q.y,.34*t,.1*t,'#6b504541')
       }
-      if(ui.build)for(const b of ui.preview){
+      const site=g.get(ui.moving||s.selected[0])
+      if(site?.size&&!site.side){
+        if(ui.moving)outline(c,site,'#f4d68d','#ebbe811e',2)
+        else if(!ui.build)entrance(c,site,'#eeb54d')
+      }
+      // Draw the far spans first, even on a reverse drag. Keep the original
+      // pointer order for the build queue.
+      const plan=ui.preview.length>1?ui.preview.slice().sort((a,b)=>(a.x-b.x)*sn+(a.y-b.y)*co):ui.preview
+      if(ui.build)for(const b of plan){
         const q=screen(b),color=b.error||ui.error==='资源不足'?'#b63820':'#236650'
         outline(c,b,color,color+'49',2)
         c.save();c.globalAlpha=.73
         if(b.type==='wall')wall(c,b,q,scale,ui.wallCells)
-        else sprite(c,defs[b.type].art,q.x,q.y+b.size*.3*scale,Math.max(1.8,b.size*1.2)*scale)
+        else if(b.type==='trap')stakes(c,b)
+        else elevation(c,b,q,q.y+b.size*.29*scale,(b.size===1?b.type==='gate'?1.67:1.85:b.size*1.21)*scale)
         c.restore()
+        if(ui.preview.length===1)entrance(c,b,b.error?'#ef6a48':'#f5c45d')
         const r=FrostTown.weapons[b.type]?.[0]
         if(r)aura(c,q,r*scale,color,true)
       }
@@ -1028,6 +1224,8 @@ const FrostView=(()=>{
         train:'M8 3A4 4 0 1 1 7.9 3M2 20Q8 7 14 20M19 10V18M15 14H23',
         tech:'M2 5Q7 3 12 6Q17 3 22 5V20Q17 18 12 21Q7 18 2 20ZM12 6V21',
         place:'M3 13L9 19 21 4',improve:'M3 20H21M5 20V10L12 3 19 10V20M10 20V14H14V20',
+        rotate:'M20 5V12H13M20 12A8 8 0 1 0 18 18',
+        relocate:'M2 10L9 4L16 10M4 9V19H10V14M12 17H22M18 13L22 17L18 21',
         landmark:'M3 19H21M3 22H21M5 17V10M12 17V10M19 17V10M2 8L12 2 22 8Z',
         move:'M2 12H22M18 8L22 12 18 16M6 8L2 12 6 16M12 2V22M8 6L12 2 16 6M8 18L12 22 16 18',
         stop:'M5 5H19V19H5Z',groups:'M5 21V3L19 5 17 9 20 14 5 12',
@@ -1066,11 +1264,24 @@ const FrostView=(()=>{
       const iw=wide?Math.min(250,W*.29):Math.min(215,W*.515),ih=short?40:53
       const left=wide?Math.min(240,W*.27):ox,high=wide?4:oy
       const th=wide?45:ih
-      plaque(c,left,high,iw,th)
-      target(s.realm?'ledger':'freight',left,high,iw,th)
-      const txt=s.realm?'盟城 '+realm.allies().length+' / 16　使团 '+realm.free()+' 空闲':FrostMap.ages[e.age-1]+'　'+FrostMap.nations[e.nation].name
-      label(c,txt,left+12,high+th*.31,12,gold,'left',iw-26)
-      label(c,msg,left+12,high+th*.69,wide?14:15,ivory,'left',iw-23)
+      if(s.realm){
+        plaque(c,left,high,iw,th)
+        target('ledger',left,high,iw,th)
+        label(c,'盟城 '+realm.allies().length+' / 16　使团 '+realm.free()+' 空闲',left+12,high+th*.31,12,gold,'left',iw-26)
+        label(c,msg,left+12,high+th*.69,wide?14:15,ivory,'left',iw-23)
+      }else{
+        const ageW=Math.floor(iw*.48),site=s.buildings.find(b=>!b.side&&!b.built&&defs[b.type].group==='地标')
+        const goal=site?'升代 '+Math.floor(site.work*100)+'%':e.age===4?'帝国建设 ›':'升代指引 ›'
+        plaque(c,left,high,ageW,th)
+        target('landmark',left,high,ageW,th)
+        label(c,FrostMap.ages[e.age-1],left+ageW/2,high+th*.31,13,ivory,'center',ageW-10)
+        label(c,goal,left+ageW/2,high+th*.7,13,gold,'center',ageW-10)
+        const rest=iw-ageW-3,mid=left+iw-rest/2
+        plaque(c,left+iw-rest,high,rest,th)
+        target('freight',left+iw-rest,high,rest,th)
+        label(c,'主城支援 ›',mid,high+th*.31,12,gold,'center',rest-10)
+        label(c,e.ship?msg:Math.floor(e.xp)+' 功勋',mid,high+th*.7,13,ivory,'center',rest-10)
+      }
       const a=s.ai,rw=wide?Math.min(193,W*.23):W-iw-ox*3,rx=W-(wide?102:ox)-rw,alarm=!!(a.plan||a.active.length)
       const space=rx-left-iw
       if(wide&&space>=290){
@@ -1158,8 +1369,9 @@ const FrostView=(()=>{
           '产 '+FrostTown.names[d.out]+' '+v.stock[d.out]+'　缺 '+FrostTown.names[d.need]+' '+v.stock[d.need]+'　工程 '+v.level+'/3',d.art,'city']
       }
       if(ui.build){
-        const d=defs[ui.build],n=ui.preview.length
-        return [d.name+' ×'+n+'　'+FrostTown.cost(town.price(d.type,0).map(a=>a*n)),
+        const d=defs[ui.build],n=ui.preview.length,dir='朝'+FrostTown.fronts[ui.buildDir].name
+        if(ui.moving)return ['搬迁 · '+d.name+'　'+dir,ui.error||'点新位置，再确认搬迁','同岸空地 · 等级和队列保留',d.art,'place']
+        return [d.name+(n===1?' · '+dir:' ×'+n)+'　'+FrostTown.cost(town.price(d.type,0).map(a=>a*n)),
           ui.error||(ui.build==='wall'?'拖动连筑 · 已有墙段不计费':ui.hover?'单指点按施工 · 双指点按取消':'点空地调整 · 确认后派工'),ui.build==='wall'?'触控板松手施工，手机点确认施工':d.detail,d.art,'place']
       }
       if(ui.mode)return [({box:'框选部队',move:'移动',attackMove:'推进',patrol:'巡逻',rally:'集结点',guard:'护卫',shelter:'驻防',disembark:'点对岸登陆'})[ui.mode]||'指令',
@@ -1173,7 +1385,7 @@ const FrostView=(()=>{
       }
       if(b.size){
         const d=defs[b.type]
-        return [(b.side?'敌方 ':'')+d.name+(b.lv>1?' · '+b.lv+'级':''),
+        return [(b.side?'敌方 ':'')+d.name+(b.lv>1?' · '+b.lv+'级':'')+(b.side?'':' · 朝'+FrostTown.fronts[b.dir].name),
           '耐久 '+Math.ceil(b.hp)+' / '+b.max+(b.built?'':'　建造 '+Math.floor(b.work*100)+'%'),
           b.type==='wall'?'点城务升级石墙或改成门':d.detail,d.art,b.side?'focus':b.built?'improve':'work',
           !b.side&&b.built&&(b.queue.length||FrostTown.canTrain[b.type])?b:null]
@@ -1198,10 +1410,14 @@ const FrostView=(()=>{
       const left=x+thumb+10,r=x+w-10,width=r-left
       const slot=Math.min(Math.floor(width/limit),wide?big?45:33:25)
       const heading=y+(wide?16:12),mid=y+(wide?short?36:43:30),sz=big?16:wide?14:13
-      const room=width-80
-      label(c,title,left,heading,sz+1,gold,'left',Math.min(118,room))
-      label(c,'队列 '+queue.length+' / '+limit,r,heading,sz,gold,'right',76)
-      if(width>185)label(c,width>248?hp:hp.slice(3),left+width*.48,heading,sz-2,b.hp<b.max*.5?'#ffa184':muted,'center',width-144)
+      const counter=width>285?76:58,nameWidth=Math.min(wide?139:114,width-counter-6)
+      const hpWidth=width-nameWidth-counter-12
+      label(c,title,left,heading,sz+1,gold,'left',nameWidth)
+      label(c,'队列 '+queue.length+'/'+limit,r,heading,sz,gold,'right',counter)
+      if(hpWidth>=30){
+        const value=hpWidth>100?hp:hpWidth>=60?Math.ceil(b.hp)+'/'+b.max:Math.ceil(b.hp/b.max*100)+'%'
+        label(c,value,left+nameWidth+6+hpWidth*.5,heading,sz-2,b.hp<b.max*.5?'#ffa184':muted,'center',hpWidth)
+      }
       if(!head){
         label(c,'空闲 · 点兵种开始训练',left,mid,sz,ivory,'left',width)
       }else{

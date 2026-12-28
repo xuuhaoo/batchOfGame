@@ -69,6 +69,7 @@ button:active{transform:translateY(1px);filter:brightness(.92)}
 .order svg{width:21px;height:21px;color:#e7c585;filter:drop-shadow(0 1px 1px #101417)}
 #toolbar.few .key{flex-direction:column;gap:5px;font-size:15px}
 #toolbar.few svg{width:25px;height:25px}
+#toolbar.five .key:first-child{grid-column:span 2}
 .wideWinter #toolbar .key{font-size:16px}
 .shortWinter #toolbar .key{font-size:14px;gap:5px}
 .shortWinter .order,.shortWinter .order svg{height:18px;width:18px}
@@ -91,6 +92,27 @@ dialog .rows,.tabs{display:flex;gap:6px;margin:9px 0;flex-wrap:wrap;align-items:
 .tabs .key{flex:1;min-width:0;padding:6px 2px;min-height:39px;font-size:14px;white-space:nowrap}
 .tabs.top{position:sticky;top:-16px;background:#1b272af5;z-index:3;padding:5px 0;border-bottom:1px solid #94794d}
 .tabs.top .key{min-height:37px}
+.ageTabs .key,.ageTabs .key.primary{font-size:clamp(12px,3.4vw,15px);padding-inline:0}
+.ageTabs .key.ageNow{border-bottom:3px solid #ffda9c}
+.ageTabs .key.ageNow:before{content:'●';font-size:9px;margin-right:3px}
+.agePath,.ageGoal,dialog .ageTasks li{display:flex;align-items:center;gap:8px;text-align:left}
+.agePath{color:var(--brass);font-size:15px;line-height:1.5;justify-content:space-between}
+.agePath .key{flex:none}
+.ageGoal{margin:8px 0;padding:8px;border:1px solid #927346;background:#0c181d99}
+.ageGoal canvas{position:static;width:58px;height:auto;flex:none}
+dialog .ageGoal p{margin:3px 0;color:#f5cb8e}
+.ageGoal small,.ageBuildings small{font:500 12px/1.5 system-ui,sans-serif;color:#d2dcd9}
+dialog ul.ageTasks{padding:0}
+dialog .ageTasks li{flex-wrap:wrap;gap:5px;padding:5px 0;border-bottom:1px solid #c8a67838}
+.ageTasks span{flex:1 0 116px;color:#ffda9c}
+.ageTasks .met span{color:#abdcb4}
+.ageTasks .key,.agePath .key{font-size:13px;flex:0 1 auto;min-width:78px}
+.ageTasks .key{flex-direction:column;gap:2px}
+.ageTasks small{font:500 12px/1.35 system-ui,sans-serif;color:#e5c593}
+.ageBuildings{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,118px),1fr));gap:6px}
+.ageBuildings .key{flex-direction:column;gap:3px;font-size:14px}
+.ageBuildings .dim small{color:#e5b396}
+@media(max-width:370px){.ageTabs .key.ageNow:before{display:none}.ageGoal canvas{width:44px}}
 .tabs.flow .key{padding:6px 9px;min-width:fit-content}
 dialog .rows .key{flex:1 0 30%;min-height:43px;font-size:15px}
 dialog .key.blue{color:#eaf6f9;border-color:#7ea9b5;background:linear-gradient(#365e71,#1b3d50)}

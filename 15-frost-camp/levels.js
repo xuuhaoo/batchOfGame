@@ -106,8 +106,8 @@ const FrostMap=(()=>{
       }
       return null
     }
-    // An A* search charges hostile walls their expected breach time. Open gates
-    // are a shortcut. Neither side can walk through a closed diagonal corner.
+    // The caller can price obstacles for the moving unit. An open gate
+    // is passable and neither side can cut through a closed diagonal corner.
     const prev=new Int32Array(w*h),cost=new Float32Array(w*h),closed=new Uint8Array(w*h)
     const dx=[0,1,0,-1,1,-1,1,-1],dy=[-1,0,1,0,-1,-1,1,1]
     // Buildings and gates change the connected terrain. The two sides may
@@ -183,7 +183,8 @@ const FrostMap=(()=>{
           const ob=blocks[v],barrier=!pass(ob,side)
           if(barrier&&(!attack||ob.side===side))continue
           if(i>3&&(!free(x,ny,side)||!free(nx,y,side)))continue
-          const t=cost[k]+(i>3?1.4142:1)+(barrier?4+Math.min(26,ob.hp/34):0)
+          const penalty=barrier?(typeof attack==='function'?attack(a,ob):4+ob.hp/34):0
+          const t=cost[k]+(i>3?1.4142:1)+penalty
           if(t>=cost[v]-.001)continue
           prev[v]=k;add(v,t)
         }
@@ -200,10 +201,10 @@ const FrostMap=(()=>{
       a.heading+=clamp(delta,-limit,limit)
       return Math.max(0,Math.cos(Math.min(Math.PI,Math.max(0,Math.abs(delta)-limit)*1.5)))
     }
-    function walk(a,b,reach,dt,attack=false,speed=a.speed){
+    function walk(a,b,reach,dt,attack=false,speed=a.speed,stopShort=0){
       a.block=0
       if(range(a,b)<=reach){a.walking=false;return true}
-      const key=index(b.x,b.y)*2+Number(attack)
+      const key=index(b.x,b.y)*2+Number(!!attack)
       if(a.routeGoal!==key||a.routeRev!==revision||!a.path||a.routeReach!==reach||(!a.path.length&&a.retryAt<s.time)){
         a.routeGoal=key;a.routeRev=revision;a.routeReach=reach
         a.path=find(a,b,reach,attack);a.retryAt=s.time+1.5
@@ -221,6 +222,15 @@ const FrostMap=(()=>{
           a.walking=v<1
         }
         return range(a,b)<=reach
+      }
+      // Only stop for an obstacle on the chosen route, never an adjacent one.
+      if(attack&&stopShort>0)for(let i=a.path.length-1;i>=0;i--){
+        const p=a.path[i],ob=blocks[p]
+        if(!pass(ob,a.side)){
+          if(range(a,ob)<=stopShort){a.block=ob.id;a.walking=false;return false}
+          break
+        }
+        if(Math.hypot(p%w-a.x,Math.floor(p/w)-a.y)>stopShort+1)break
       }
       if(!pass(blocks[step],a.side)){a.block=blocks[step].id;a.walking=false;return false}
       const x=step%w,y=Math.floor(step/w),len=Math.max(.001,Math.hypot(x-a.x,y-a.y))

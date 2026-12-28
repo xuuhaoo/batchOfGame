@@ -17,22 +17,23 @@
 </style>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%231a2529'/%3E%3Cpath d='M24 16L49 32 24 48Z' fill='%23c29c56'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="./style.css?v=46a712a9">
-<link rel="stylesheet" href="./winter.css?v=56506827">
+<link rel="stylesheet" href="./winter.css?v=d257e652">
 <script defer src="./arcade.js?v=4a857b50"></script>
 <script defer src="./three.js?v=e2d1c32a"></script>
 <script defer src="./mounts.js?v=dc78dc2"></script>
 <script defer src="./vessels.js?v=330a8ea4"></script>
 <script defer src="./wagons.js?v=b8a1ba7"></script>
-<script defer src="./models.js?v=5e951ae0"></script>
+<script defer src="./people.js?v=33501d89"></script>
+<script defer src="./models.js?v=bbec45fc"></script>
 <script defer src="./powder.js?v=36c27ea7"></script>
-<script defer src="./mini3d.js?v=5c264199"></script>
+<script defer src="./mini3d.js?v=40aebe22"></script>
 <script defer src="./camp.js?v=9d070ebe"></script>
-<script defer src="./defense.js?v=a36922f9"></script>
+<script defer src="./defense.js?v=10a4b605"></script>
 <script defer src="./fishing.js?v=e603933e"></script>
-<script defer src="./town.js?v=90b56690"></script>
+<script defer src="./town.js?v=94bceb54"></script>
 <script defer src="./realm.js?v=f97bec5c"></script>
-<script defer src="./levels.js?v=7f84ba9e"></script>
-<script defer src="./game.js?v=63c2812a"></script>
+<script defer src="./levels.js?v=301589b0"></script>
+<script defer src="./game.js?v=b82ba9ec"></script>
 </head>
 <body style="--theme:#c29c56;--ink:#1a2529" data-id="15" data-save-version="4">
 <main id="stage">
@@ -45,12 +46,10 @@
 <template id="art-fleet"><img decoding="async" alt="" src="./assets/fleet.webp?v=f37b9ea9"></template>
 <template id="art-wreck"><img decoding="async" alt="" src="./assets/wreck.webp?v=1f8b5f16"></template>
 <template id="art-ranged"><img decoding="async" alt="" src="./assets/ranged.webp?v=c483199f"></template>
-<template id="art-stride"><img decoding="async" alt="" src="./assets/stride.webp?v=baf35de2"></template>
-<template id="art-labor"><img decoding="async" alt="" src="./assets/labor.webp?v=2407870f"></template>
-<template id="art-infantry"><img decoding="async" alt="" src="./assets/infantry.webp?v=c0cc1b5a"></template>
-<template id="art-advance"><img decoding="async" alt="" src="./assets/advance.webp?v=9051e491"></template>
-<template id="art-support"><img decoding="async" alt="" src="./assets/support.webp?v=938fc5ca"></template>
 <template id="art-standards"><img decoding="async" alt="" src="./assets/standards.webp?v=6a2f4b94"></template>
+<template id="art-backCamp"><img decoding="async" alt="" src="./assets/backCamp.webp?v=16b0d778"></template>
+<template id="art-backTown"><img decoding="async" alt="" src="./assets/backTown.webp?v=1ebab0e8"></template>
+<template id="art-backCitadel"><img decoding="async" alt="" src="./assets/backCitadel.webp?v=7b88a0f6"></template>
 <h1 class="sr">帝国之冬</h1>
 <canvas id="scene" aria-hidden="true"></canvas>
 <canvas id="board" aria-label="冬季即时战略操作区" tabindex="0" aria-describedby="instructions">请使用支持 Canvas 的浏览器。</canvas>

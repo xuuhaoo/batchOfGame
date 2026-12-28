@@ -14,12 +14,12 @@ const FrostDefense=(()=>{
     sword:['剑士',1,[50,0,15],8,1,100,1.86,1.08,16,1.24,3,'a4','foot','额外伤害 · 步兵 5、攻城器 28、建筑 7。适合反冲车。'],
     banner:['旗手',2,[68,0,42],12,1,118,1.88,1.2,12,1.56,4,'a11','foot','周围 4 格友军造成的伤害提高 20%。同类增益不叠加。'],
     archer:['弓手',2,[28,33],8,1,52,1.87,5,12,1.34,0,'a6','bow','对步兵和村民额外造成 6 伤害。可越墙射击，避开重骑兵。'],
-    crossbow:['重弩兵',3,[42,18,30],10,1,70,1.66,5.7,23,1.72,1,'a7','bow','忽略 6 点护甲，对骑兵多造成 8 点伤害。贴身时容易被压制。'],
+    crossbow:['重弩兵',3,[42,18,30],10,1,70,1.66,5.7,23,1.72,1,'a7','bow','忽略 6 点护甲，对骑兵多造成 8 点伤害。直射会被敌墙阻挡。'],
     scout:['斥候骑兵',1,[60],9,1,76,3.52,1.12,12,1.21,1,'h0','rider','视野 10 格。绕过桥头，袭击村民、商队和弓手。'],
     knight:['重骑兵',3,[85,0,50],13,2,158,2.98,1.14,22,1.42,5,'h4','rider','对射手多 12 伤害，攻城器多 22。助跑 3 格后第一击追加冲撞。'],
     horsebow:['骑射手',2,[50,34,32],12,2,82,3.18,4.8,15,1.44,1,'h8','rider','游射短兵，敌人贴近时自动后撤。切换坚守可钉住阵位。'],
     lancer:['枪骑兵',3,[92,0,65],14,2,125,3.28,1.72,20,1.48,3,'h12','rider','冲锋 3 格后撞击追加 45 伤害，短暂迟滞目标。正面冲击长矛会吃反击。'],
-    musketeer:['火枪手',4,[55,0,48],13,1,75,1.57,6.1,41,2.64,2,'r9','gun','齐射穿甲，命中重装目标额外造成 13 点伤害。射后装填，需前排掩护。'],
+    musketeer:['火枪手',4,[55,0,48],13,1,75,1.57,6.1,41,2.64,2,'r9','gun','齐射穿甲，命中重装目标额外造成 13 点伤害。直射受敌墙阻挡，宜从缺口射击。'],
     gunner:['重炮手',4,[55,65,80],16,2,98,1.34,7.8,62,3.48,2,'r13','gun','两人炮组。站定 1.2 秒架炮，溅射半径 2 格。无法瞄准 2 格以内敌人。'],
     galley:['轻型快船',2,[0,75,20],12,2,128,3.66,4.5,14,.93,2,'f0','naval','高速射击，克制渔船和重炮舰，适合巡河与追击。附近船坞可维修。'],
     ballista:['弩炮战船',2,[0,115,50],16,3,198,2.38,6.1,32,1.86,5,'f1','naval','加固舷侧。穿甲重弩对轻型快船追加 22 伤害，适合沿河护航。'],
@@ -27,8 +27,8 @@ const FrostDefense=(()=>{
     transport:['运兵船',2,[0,95,15],14,2,170,2.64,0,0,0,3,'f3','naval','从靠岸点登船，可载 6 人横渡冬河。部署至对岸偷袭，不依赖桥梁。'],
     healer:['医师',3,[20,0,55],11,1,64,1.85,4.2,0,1,0,'a10','support','治疗 4.2 格内受伤的战友，每秒恢复 12 生命。不能维修器械。'],
     ram:['冲车',3,[0,105,40],15,2,242,1.22,1.1,17,2.17,5,'a12','siege','对建筑额外造成 98 伤害，抵御箭矢。必须派兵护送。'],
-    onager:['投石机',3,[0,130,68],18,3,132,1.22,7.4,52,3.58,2,'a13','siege','抛射岩弹。溅射半径 1.8 格，对密集步兵有效。最短射程 2 格。'],
-    cannon:['野战炮',4,[0,120,115],21,3,155,1.12,9.2,78,3.9,3,'a14','siege','超远射程，对建筑额外造成 110 伤害。最短射程 2.5 格。']
+    onager:['投石机',3,[0,130,68],18,3,132,1.22,7.4,52,3.58,2,'a13','siege','越墙抛射岩弹。溅射半径 1.8 格，对密集步兵有效。最短射程 2 格。'],
+    cannon:['野战炮',4,[0,120,115],21,3,155,1.12,9.2,78,3.9,3,'a14','siege','对建筑额外造成 110 伤害，先轰开沿途敌墙再打原目标。最短射程 2.5 格。']
   }
   for(const [type,d] of Object.entries(units)){
     const [name,age,price,time,pop,hp,speed,reach,damage,cool,armor,art,role,detail]=d
@@ -50,9 +50,7 @@ const FrostDefense=(()=>{
     const vision=[new Uint8Array(map.w*map.h),new Uint8Array(map.w*map.h)]
     function steering(u){
       const role=units[u.type].role
-      const rate=u.boat?4.7:role==='rider'?9.3:role==='siege'||u.type==='gunner'||u.type==='trader'?5.7:0
-      if(!rate)return
-      u.turnRate=rate
+      u.turnRate=u.boat?4.7:role==='rider'?9.3:role==='siege'||u.type==='gunner'||u.type==='trader'?5.7:12
       if(!Number.isFinite(u.heading)){
         const tangent=u.boat?Math.atan(map.river(u.x+.5)-map.river(u.x-.5)):0
         u.heading=tangent+(u.face===-1?Math.PI:0)
@@ -70,43 +68,48 @@ const FrostDefense=(()=>{
         if(x1>=x0)row.fill(1,y*map.w+x0,y*map.w+x1+1)
       }
     }
+    const unitSight=u=>u.type==='explorer'?12:u.type==='scout'?(f(u.side).nation===2?12:10):u.type==='cannon'?11:u.type==='onager'?9:soldier(u)?7:4.5
     function reveal(){
       vision[0].fill(0);vision[1].fill(0)
       for(const b of s.buildings)if(alive(b)){
         const r=b.built?({center:10,castle:10,watch:11,bastion:9,tower:8,keep:9,cannonTower:10,wall:3,trap:2,dock:7})[b.type]||5:3
         sight(b,r,b.side)
       }
-      for(const u of s.units)if(alive(u))sight(u,u.type==='explorer'?12:u.type==='scout'?(f(u.side).nation===2?12:10):u.type==='cannon'?11:u.type==='onager'?9:soldier(u)?7:4.5,u.side)
+      for(const u of s.units)if(alive(u))sight(u,unitSight(u),u.side)
       for(const p of s.posts)if(p.owner!==-1)sight(p,8,p.owner)
       for(let i=0;i<s.explored.length;i++)if(vision[0][i])s.explored[i]=1
     }
+    // Training and garrison release use the same door. If it is obstructed,
+    // prefer an open space along that facade before trying another side.
+    function exitPoint(p,side){
+      const front=p.size&&FrostTown.fronts[p.dir],r=Math.round(p.size/2||0)+2
+      const door=front?{x:p.x+front.x*(p.size+1)/2,y:p.y+front.y*(p.size+1)/2}:p
+      let pt,min=Infinity
+      for(let j=-r;j<=r;j++)for(let i=-r;i<=r;i++){
+        const x=Math.round(p.x)+i,y=Math.round(p.y)+j
+        if(!map.free(x,y,side))continue
+        let rank=dist(door,{x,y})+(front?dist(p,{x,y})*.6:(side?-j:j)*.16)
+        for(const v of s.units)if(!v.inside&&v.hp>0&&Math.abs(v.x-x)<.8&&Math.abs(v.y-y)<.8)rank+=3
+        if(rank<min){pt={x,y};min=rank}
+      }
+      return pt||map.nearest(p,side,12)||map.home[side]
+    }
     function spawn(side,type,p){
       const d=units[type],e=f(side),boat=ship(type)
-      let pt
-      if(boat)pt={x:p.x,y:map.river(p.x)+(side?-.75:.75)}
-      else{
-        const base=Math.round(p.size/2||0)
-        let min=Infinity
-        for(let j=-base-2;j<=base+2;j++)for(let i=-base-2;i<=base+2;i++){
-          const x=Math.round(p.x)+i,y=Math.round(p.y)+j
-          if(!map.free(x,y,side))continue
-          let rank=dist(p,{x,y})+(side?-j:j)*.16
-          for(const v of s.units)if(!v.inside&&v.hp>0&&Math.abs(v.x-x)<.8&&Math.abs(v.y-y)<.8)rank+=3
-          if(rank<min){pt={x,y};min=rank}
-        }
-        pt=pt||map.nearest(p,side,12)||map.home[side]
-      }
+      const pt=boat?{x:p.x,y:map.river(p.x)+(side?-.75:.75)}:exitPoint(p,side)
       const max=Math.round(d.hp*(e.nation===2&&d.role==='rider'?1.2:1))
       const u={id:s.next++,type,side,x:pt.x,y:pt.y,max,hp:max,speed:d.speed,boat,face:side?-1:1,stance:0,
         target:0,focus:0,job:type==='trader'?'trade':type==='boat'?'gather':null,load:0,inside:0,alert:false,todo:[],work:0,
         cool:0,flash:0,shot:0,rest:0,slow:0,look:0,charge:0,braced:0,home:{x:pt.x,y:pt.y},walking:false}
+      if(!boat&&p.size)u.heading=Math.atan2(pt.y-p.y,pt.x-p.x)
       steering(u)
       s.units.push(u)
       return u
     }
     function release(u,resume=true){
       if(u.inside){
-        const b=g.get(u.inside),p=map.nearest(b||u,u.side)
+        const b=g.get(u.inside),p=b?.size?exitPoint(b,u.side):map.nearest(b||u,u.side)
+        if(b?.size)u.heading=Math.atan2(p.y-b.y,p.x-b.x)
         if(p){u.x=p.x;u.y=p.y}
         u.inside=0
       }
@@ -190,19 +193,26 @@ const FrostDefense=(()=>{
         if(job==='patrol')u.origin=old
       }
     }
+    const siegeShot=t=>['cannon','onager','cannonTower','gunner','warship'].includes(t)
     function reach(a){
       const t=a.type,d=units[t],tech=f(a.side).tech
       let r=a.size?FrostTown.weapons[t]?.[0]||0:d.reach
       if(!r)return 0
       if(a.size)r+=(a.lv-1)*.42+(town.near(a,a.side,'watch',7)?1:0)
       if(tech.bow&&(d?.role==='bow'||t==='horsebow'))r++
-      if(tech.optics&&['cannon','onager','cannonTower','gunner','warship'].includes(t))r+=1.5
+      if(tech.optics&&siegeShot(t))r+=1.5
       if(d?.role==='naval'&&tech.sails)r+=.65
       return r
     }
+    // Price a breach against the time to march around it. An intact curtain
+    // deters infantry, while siege engines can make a short cut at a weak gate.
+    function breachCost(u,b){
+      if(!FrostTown.barrier(b.type))return 4+Math.min(26,b.hp/34)
+      return 4+b.hp/(u.type==='ram'||siegeShot(u.type)?105:32)
+    }
     function damage(a,b){
       const t=a.type,u=b.type,att=units[t],def=units[u],role=def?.role,e=f(a.side),tech=e.tech,other=f(b.side).tech
-      const heavy=['cannon','onager','cannonTower','gunner','warship'].includes(t)
+      const heavy=siegeShot(t),fortified=b.built&&FrostTown.barrier(u)
       const arrow=att?.role==='bow'||['horsebow','galley','ballista'].includes(t)||a.size&&!heavy
       let armor=def?def.armor:b.lv*1.5+(FrostTown.fort(u)?3:0)
       let hit=att?att.damage:FrostTown.weapons[t][1]+(a.lv-1)*(heavy?14:6)
@@ -219,7 +229,7 @@ const FrostDefense=(()=>{
       if(t==='knight')hit+=role==='bow'||role==='gun'?12:role==='siege'?22:0
       if((t==='lancer'||t==='knight')&&a.charge>=3&&!b.size&&u!=='spear')hit+=(t==='lancer'?45:24)+(tech.stirrups?16:0)
       if(t==='horsebow'&&role==='foot')hit+=6
-      if(t==='musketeer'){if(armor>=4)hit+=13;armor*=.1}
+      if(t==='musketeer'){if(!fortified&&armor>=4)hit+=13;armor*=.1}
       if(t==='galley'&&(u==='warship'||u==='boat'))hit+=18
       if(t==='ballista'&&u==='galley')hit+=22
       if(t==='warship'&&b.size)hit+=86
@@ -236,9 +246,51 @@ const FrostDefense=(()=>{
       if(a.size&&e.nation===0&&s.units.some(v=>v.inside===a.id))hit*=1.22
       if(!a.size&&town.near(a,a.side,'castle',6))hit*=1.12
       if(!a.size&&s.units.some(v=>v.type==='banner'&&v.side===a.side&&v!==a&&alive(v)&&dist(v,a)<4))hit*=1.2
+      if(fortified&&!heavy&&t!=='ram'){
+        const factor=t==='musketeer'?.17:arrow?.23:att?.role==='rider'?.28:.42
+        return Math.max(1,Math.round((hit-armor)*factor))
+      }
       return Math.max(u==='ram'&&arrow?1:2,Math.round(hit-armor))
     }
     const shortest=t=>t==='warship'?3:t==='cannon'?2.5:['onager','cannonTower','gunner'].includes(t)?2:0
+    const direct=t=>['crossbow','musketeer','cannon','gunner','ballista','warship'].includes(t)
+    // Trace the same square cells as movement. Two diagonal wall segments
+    // meeting at a corner leave no opening. A single grazed corner is clear.
+    function screen(a,b){
+      let x=Math.round(a.x),y=Math.round(a.y)
+      const tx=Math.round(b.x),ty=Math.round(b.y),dx=b.x-a.x,dy=b.y-a.y
+      const sx=Math.sign(dx),sy=Math.sign(dy),nx=Math.abs(1/dx),ny=Math.abs(1/dy)
+      let vx=dx?(x+sx*.5-a.x)/dx:Infinity,vy=dy?(y+sy*.5-a.y)/dy:Infinity
+      const barrier=(x,y)=>{
+        const w=map.blocks[y*map.w+x]
+        return w&&w!==b&&w.side!==a.side&&w.hp>0&&w.built&&!w.open&&FrostTown.barrier(w.type)?w:null
+      }
+      // A gate may have closed around the shot between simulation steps.
+      let w=barrier(x,y)
+      if(w)return {wall:w,x:a.x,y:a.y}
+      for(let count=Math.abs(tx-x)+Math.abs(ty-y);count>0;count--){
+        const at=x===tx?vy:y===ty?vx:Math.min(vx,vy)
+        if(x!==tx&&y!==ty&&Math.abs(vx-vy)<1e-8){
+          const corner=barrier(x+sx,y)
+          if(corner&&barrier(x,y+sy))w=corner
+          x+=sx;y+=sy;vx+=nx;vy+=ny;count--
+        }else if(x!==tx&&(y===ty||vx<vy)){x+=sx;vx+=nx}
+        else{y+=sy;vy+=ny}
+        w??=barrier(x,y)
+        if(w)return {wall:w,x:a.x+dx*at,y:a.y+dy*at}
+      }
+    }
+    function firingTarget(a,b,r){
+      // Long lances cannot strike through a one-tile wall either.
+      if(!b?.id)return b
+      const inRange=range(a,b)<=r,shot=direct(a.type),min=shortest(a.type)
+      if(shot?inRange&&!min:r>=4||!inRange)return b
+      const w=screen(a,b)?.wall
+      // Keep the original aim if the weapon can fire. A gate can open
+      // before impact. Only retarget to approach or clear a blind spot.
+      if(!w||!visible(w,a.side)||range(a,w)>r)return b
+      return shot&&inRange&&range(a,w)>=min?b:w
+    }
     // An actual hit can draw idle troops out of their local sight radius.
     // Keep the command queue and post intact. The leash is fixed at first
     // contact, so repeated hits cannot pull defenders across the valley.
@@ -268,9 +320,10 @@ const FrostDefense=(()=>{
       if(!alive(v)||v.side===side)return
       const was=v.hp
       v.hp=Math.max(0,v.hp-n);v.rest=0
+      if(v.size&&v.hp<was)v.hitAt=s.time
       if(side&&source)reinforce(v,source)
       if(t!=='fire')v.flash=.23
-      if(t!=='fire'&&v.size&&v.built&&v.hp<=v.max*.52&&!['trap','wall'].includes(v.type)){
+      if(t!=='fire'&&v.size&&v.built&&v.hp<=v.max*.52&&!['trap','wall'].includes(v.type)&&(v.type!=='gate'||siegeShot(t))){
         if(!(v.fire>0)&&v.hp>0&&!v.side)g.event(FrostTown.defs[v.type].name+'起火 · 点建筑派人抢修',v,true)
         v.fire=14
       }
@@ -304,21 +357,21 @@ const FrostDefense=(()=>{
     // A ceasefire covers the southern bank, bridges and fishing channel.
     // Northern defenders can still respond on their own land.
     const protectedTarget=v=>!v.side&&s.ai.truce>s.time&&(v.boat||v.y>=map.river(v.x)-2.06)
+    // Turning, deploying and loading can overlap. The same clock drives
+    // each weapon or healing gesture and the instant it takes effect.
+    function aim(u,b,dt){
+      const aligned=map.turn(u,b.x-u.x,b.y-u.y,dt)
+      if(u.aim?.target!==b.id)u.aim={target:b.id,ready:s.time+Math.max(.268,u.cool,u.type==='gunner'?1.2-u.braced:0)}
+      u.aim.at=s.time
+      if(aligned<.999)u.aim.ready=Math.max(u.aim.ready,s.time+2*dt)
+      return s.time+.0001>=u.aim.ready&&u.cool<=0&&(u.type!=='gunner'||u.braced>=1.2)
+    }
     function engage(u,b,dt){
       const d=units[u.type]
-      if(u.turnRate){
-        // Turning, deploying and loading can overlap. The same clock drives
-        // the weapon pose and the actual strike, including the first one.
-        const aligned=map.turn(u,b.x-u.x,b.y-u.y,dt)
-        if(u.aim?.target!==b.id)u.aim={target:b.id,ready:s.time+Math.max(.268,u.cool,u.type==='gunner'?1.2-u.braced:0)}
-        u.aim.at=s.time
-        if(aligned<.999)u.aim.ready=Math.max(u.aim.ready,s.time+2*dt)
-        if(s.time+.0001<u.aim.ready)return
-      }
-      if(u.cool>0||u.type==='gunner'&&u.braced<1.2)return
+      if(!aim(u,b,dt))return
       shoot(u,b)
       u.cool=d.cool*(d.role==='gun'&&f(u.side).tech.cartridges?.78:1)
-      if(u.aim)u.aim.ready=s.time+u.cool
+      u.aim.ready=s.time+u.cool
     }
     function shoot(a,b){
       if(protectedTarget(b))return
@@ -333,7 +386,7 @@ const FrostDefense=(()=>{
         }
         a.charge=0;harm(b,n,a.side,t,a);return
       }
-      const heavy=['cannon','onager','cannonTower','gunner','warship'].includes(t),speed=t==='onager'?8:t==='musketeer'?36:heavy?15:18
+      const heavy=siegeShot(t),speed=t==='onager'?8:t==='musketeer'?36:heavy?15:18
       const total=Math.max(.1,dist(a,b)/speed)
       const radius=heavy?(t==='gunner'?2:t==='onager'?1.8:1.45)*(f(a.side).tech.powder&&t!=='onager'?1.4:1):0
       s.shots.push({t,side:a.side,source:a.id,x:a.x,y:a.y,start:a.size?1.75:1,tx:b.x,ty:b.y,target:b.id,n,total,left:total,radius})
@@ -344,25 +397,43 @@ const FrostDefense=(()=>{
     }
     function projectiles(dt){
       for(let i=s.shots.length-1;i>=0;i--){
-        const a=s.shots[i],b=g.get(a.target)
-        if(a.radius===0&&alive(b)){a.tx=b.x;a.ty=b.y}
-        if((a.left-=dt)>0)continue
+        const a=s.shots[i],straight=direct(a.t),t=1-a.left/a.total
+        // Use the same interpolation as the renderer. Restore the previous
+        // position before tracking a moving target or advancing the clock.
+        const from=straight?{side:a.side,x:a.x+(a.tx-a.x)*t,y:a.y+(a.ty-a.y)*t}:null
+        let b=g.get(a.target)
+        if(!a.radius&&alive(b)){a.tx=b.x;a.ty=b.y}
+        a.left=Math.max(0,a.left-dt)
+        if(straight){
+          const next=1-a.left/a.total
+          const point={x:a.x+(a.tx-a.x)*next,y:a.y+(a.ty-a.y)*next}
+          const impact=screen(from,point)
+          if(impact){
+            const {wall,x,y}=impact
+            if(wall!==b)a.n=damage({type:a.t,side:a.side,x:a.x,y:a.y},wall)
+            b=wall;a.target=wall.id;a.tx=x;a.ty=y;a.left=0
+          }
+        }
+        if(a.left>0)continue
         if(!a.radius){
           if(alive(b)&&!protectedTarget(b))harm(b,a.n,a.side,a.t,a)
         }
         else{
-          const point={x:a.tx,y:a.ty}
+          const point={x:a.tx,y:a.ty},hits=[]
           const hit=v=>{
             if(!alive(v)||v.side===a.side||protectedTarget(v))return
             const d=range(point,v)
             if(d<a.radius){
+              if(straight&&v.id!==a.target&&screen(from,v))return
               let n=a.n
               if(v.id!==a.target)n=Math.round(Math.min(a.n,a.t==='cannon'?70:52)*(.86-.45*d/a.radius))
-              harm(v,n,a.side,a.t,a)
+              hits.push([v,n])
             }
           }
           for(const v of s.units)hit(v)
           for(const v of s.buildings)hit(v)
+          // A shell that destroys the wall cannot also pass through it.
+          for(const [v,n] of hits)harm(v,n,a.side,a.t,a)
           s.fx.push({kind:'blast',x:a.tx,y:a.ty,r:a.radius,life:.55})
         }
         s.shots.splice(i,1)
@@ -393,12 +464,16 @@ const FrostDefense=(()=>{
       }
       if(ground)for(const b of s.buildings){
         if(!alive(b)||b.side===side||!visible(b,side)||b.type==='trap'||protectedTarget(b))continue
+        // A marching army attacks the barrier its path actually crosses.
+        // Otherwise troops keep chewing through adjacent walls after a breach.
+        if(FrostTown.barrier(b.type)&&(b.open||a.job==='attackMove'&&!a.boat))continue
         const d=range(a,b)
         if(d>r||d<min)continue
         let n=d+3
         if(FrostTown.weapons[b.type])n-=2
         if(t==='ram'||t==='cannon')n-=7
-        if(b.type==='wall'||b.type==='gate')n+=2
+        if(b.type==='wall')n+=2
+        if(b.type==='gate')n-=2
         if(a.raid&&['mine','mill','lumber','dock','market','store'].includes(b.type))n-=5
         if(b.type==='wonder'||b.main)n-=2
         if(n<weight){weight=n;best=b}
@@ -436,8 +511,9 @@ const FrostDefense=(()=>{
       if(dist(u,b)>4.2){
         if(u.stance===2||hold)return false
         map.walk(u,b,4.2,dt)
-      }else if(u.cool<=0){
-        u.cool=1;u.shot=.36;b.hp=Math.min(b.max,b.hp+(f(u.side).tech.medicine?19.2:12))
+      }else if(aim(u,b,dt)){
+        u.cool=1;u.aim.ready=s.time+u.cool;u.shot=.36
+        b.hp=Math.min(b.max,b.hp+(f(u.side).tech.medicine?19.2:12))
         s.fx.push({kind:'heal',source:u.id,x:b.x,y:b.y,life:.54})
       }
       return true
@@ -479,6 +555,7 @@ const FrostDefense=(()=>{
       else if(!side&&u.job==='attack'){
         v=orderedTarget(u)
         if(!v)return
+        v=firingTarget(u,v,r)
         const delta=range(u,v)
         if(!v.id||delta<min||delta>r){
           // Pick a legal point in the channel, including at its ends where
@@ -502,8 +579,9 @@ const FrostDefense=(()=>{
         u.look=.28;v=u.stance===3?null:target(u,r,!hold)
       }
       if(!alive(v)||protectedTarget(v))v=null
-      u.focus=v?.id||0
+      if(side||u.job!=='attack')u.focus=v?.id||0
       if(v){
+        v=firingTarget(u,v,r)
         const delta=range(u,v)
         if(delta<=r&&delta>=min){
           engage(u,v,dt)
@@ -621,17 +699,22 @@ const FrostDefense=(()=>{
           b=target(u,leash,!hold&&(u.job==='attackMove'||u.stance===1||side===1&&u.wave>0))
         }
       }
+      if(!manual&&!b&&u.block&&u.job==='attackMove'&&shortest(type)){
+        const block=g.get(u.block)
+        if(alive(block)&&!block.open&&visible(block,side)&&range(u,block)<shortest(type))b=block
+      }
       if(b?.id&&protectedTarget(b))b=null
       // A nearby enemy behind our own closed walls cannot divert a march
       // indefinitely when another player order is waiting.
       if(b&&queued&&u.job==='attackMove'&&!map.reachable(u,b,r))b=null
       if(!manual||side)u.focus=b?.id||0
+      b=firingTarget(u,b,r)
       const advance=(p,limit)=>{
-        const breach=!u.response&&!finishLeg&&(!manual||side||!map.reachable(u,p,limit))
-        const ok=map.walk(u,p,limit,dt,breach,speed)
+        const breach=d.damage&&!u.response&&!finishLeg&&(!manual||side||!map.reachable(u,p,limit))
+        const ok=map.walk(u,p,limit,dt,breach?breachCost:false,speed,Math.min(r,unitSight(u)-1))
         if(!ok&&u.block&&d.damage){
           const block=g.get(u.block)
-          if(alive(block)&&range(u,block)<=r&&range(u,block)>=shortest(type)){
+          if(alive(block)&&visible(block,side)&&range(u,block)<=r&&range(u,block)>=shortest(type)){
             engage(u,block,dt)
           }
         }
@@ -945,7 +1028,7 @@ const FrostDefense=(()=>{
         let assigned=false
         const repair=d>=2&&e.stock.wood>35&&!builders.some(u=>u.job==='repair')
         for(const b of s.buildings){
-          if(!b.side||b.hp<=0||b.built&&(!repair||b.hp>=b.max*.65))continue
+          if(!b.side||b.hp<=0||b.built&&(!repair||b.hp>=b.max*.65||town.underSiege(b)))continue
           const workers=town.builders(1,b,b.built?1:2)
           if(!workers.length)continue
           town.assignGroup(workers,[b],b.built?'repair':'build')

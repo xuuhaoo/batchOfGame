@@ -9,9 +9,9 @@ const out=new URL('.work/controls/',import.meta.url)
 mkdirSync(out,{recursive:true})
 const url=(args.find(v=>v.startsWith('https://'))||new URL(args.includes('--single')?'../output/单文件版/15-帝国之冬.html':'index.html',import.meta.url).href)+'?check&arcade=1&mode=endless&level=7&endless=50'
 const engines=args.includes('--all')?[chromium,webkit,firefox]:[args.includes('--webkit')?webkit:args.includes('--firefox')?firefox:chromium]
-const initial=['army','camp','citadel','infantry','standards','stride','town']
+const initial=['army','camp','citadel','standards','town']
 const optional=['realm','fleet','ranged','wreck']
-const allSheets=[...initial,'cavalry','labor','support','advance',...optional].sort()
+const allSheets=[...initial,'cavalry','backCamp','backTown','backCitadel',...optional].sort()
 // The loading panel's CSS background can arrive before the renderer starts.
 const isSheet=path=>path.endsWith('.webp')&&!path.endsWith('/dawn.webp')
 // Hold the last decode for the startup checks. For order priority, hold
@@ -276,6 +276,46 @@ for(const engine of engines){
       assert.equal((await state()).population.queued,4)
       await step(1890)
       assert.equal((await state()).population.queued,0)
+    })
+    await run('city',[390,844],true,async({page,click,step,key,press,act,reload,snap})=>{
+      await key('Shift+a')
+      assert.equal(await page.locator('.ageTabs button').count(),4)
+      await press('[data-cmd=close]')
+      await click('villager')
+      await key('w')
+      assert.match(await page.locator('.ageGoal').innerText(),/市场.*城镇时代/s)
+      await press('[data-cmd=close]')
+      await key('F1')
+      await act('unit-villager');await step(45)
+      const hall=()=>page.evaluate(()=>{
+        const b=lab.run.inspect().findHome(0)
+        return {x:b.x,y:b.y,dir:b.dir,id:b.id,hp:b.hp,queue:b.queue}
+      })
+      const before=await hall()
+      assert.ok(before.queue[0].left>0)
+      await act('relocate');await act('rotate')
+      await key('Escape')
+      assert.deepEqual(await hall(),before)
+      await key('Shift+m')
+      const p=await page.evaluate(()=>{
+        const {view,town,findHome}=lab.run.inspect(),b=findHome(0)
+        const r=document.getElementById('board').getBoundingClientRect()
+        for(let dy=-3;dy<=3;dy++)for(let dx=-4;dx<=4;dx++){
+          const q=town.footprint(b.type,b.x+dx,b.y+dy),a=view.screen(q)
+          if((dx||dy)&&!town.relocationError(b,q)&&view.inField(a,-5)&&!view.hit(a.x,a.y))
+            return {x:q.x,y:q.y,px:r.left+a.x*r.width/lab.api.width,py:r.top+a.y*r.height/lab.api.height}
+        }
+      })
+      assert.ok(p)
+      await page.touchscreen.tap(p.px,p.py);await step(0)
+      await key('x')
+      assert.deepEqual(await hall(),before,'预览不能改动原址和队列')
+      await act('place')
+      const moved={...before,x:p.x,y:p.y,dir:(before.dir+1)%4}
+      assert.deepEqual(await hall(),moved)
+      await snap('moved')
+      await reload()
+      assert.deepEqual(await hall(),moved)
     })
     await run('wall',[1280,800],false,async({page,step,act,menu,state,snap})=>{
       await act('build');await menu('tab-城防');await menu('wall')

@@ -299,6 +299,140 @@ test('两条地标路线、实际盟约到货、34 种建筑、22 种可训练�
   assert.ok(built.size>=34&&trained.size>=22&&researched.size>=20)
 })
 
+test('从升代指引开工并定位地标，工地和排队中的科技不能提前解锁下一时代',()=>{
+  const g=headless(),{s,town,map}=g
+  g.action('start')
+  s.ai.next=-1
+  const me=s.factions[0]
+  for(const k of g.FrostTown.keys)me.stock[k]=5000
+  g.key('KeyB');g.choose('guide');g.choose('age-4')
+  assert.ok(town.locked('factory',0))
+  g.choose('age-2');g.choose('build-guild');g.action('place')
+  const guild=s.buildings.find(b=>!b.side&&b.type==='guild')
+  assert.ok(guild&&!guild.built&&me.age===1)
+  assert.deepEqual([me.stock.food,me.stock.gold],[4770,4910])
+  const alternative=town.locate('bastion',0,map.home[0])
+  assert.ok(alternative&&town.locked('bastion',0))
+  assert.equal(town.place(0,[alternative]).length,0)
+  assert.deepEqual([me.stock.food,me.stock.gold],[4770,4910])
+  g.key('KeyB');g.choose('guide');g.choose('locate-'+guild.id)
+  assert.deepEqual(s.selected,[guild.id])
+  g.tick(24)
+  assert.ok(guild.built&&me.age===2)
+  build(g,'market')
+  const [forge]=town.place(0,[town.locate('forge',0,map.home[0])])
+  const checks=()=>town.requirements('cavalry',0).checks
+  assert.ok(checks().some(c=>c.kind==='build'&&c.types.includes('forge')&&!c.ok))
+  g.tick(16)
+  assert.ok(forge.built&&checks().every(c=>c.kind!=='build'||c.ok))
+  assert.ok(town.queue(forge,'tech','metal')&&town.queue(forge,'tech','armor'))
+  assert.equal(checks().find(c=>c.kind==='research').count,0)
+  g.tick(14)
+  assert.equal(checks().find(c=>c.kind==='research').count,1)
+  assert.ok(town.locked('cavalry',0))
+  const h=g.reopen()
+  assert.ok(h.town.locked('cavalry',0))
+  h.tick(14)
+  assert.equal(h.town.locked('cavalry',0),'')
+  assert.equal(h.town.locked('priory',0),'')
+  assert.ok(h.town.place(0,[h.town.locate('cavalry',0,h.map.home[0])]).length)
+})
+
+test('升级主城转向搬迁后，驻军、训练研究进度、集结点与新旧地块通行状态随城保存',()=>{
+  const g=headless(),{s,town,army,map}=g
+  g.action('start')
+  s.ai.next=-1
+  s.factions[0].age=2
+  const hall=g.findHome(0),worker=s.units.find(u=>!u.side&&u.job==='gather'&&u.type==='villager')
+  const resource=worker.target
+  assert.equal(army.shelter([worker],hall),1)
+  assert.ok(town.queue(hall,'train','villager')&&town.queue(hall,'tech','handcart'))
+  hall.rally={x:42,y:41}
+  g.tick(1)
+  assert.equal(worker.inside,hall.id)
+  const queue=structuredClone(hall.queue)
+  assert.ok(queue[0].left<queue[0].time&&town.upgrade(hall))
+  assert.equal(town.relocate(hall,town.footprint('center',40,44,3)),'')
+  assert.equal(hall.dir,3)
+  assert.ok(town.relocate(hall,town.footprint('center',37,45)))
+  assert.ok(town.relocate(hall,town.footprint('center',40,27)))
+  assert.deepEqual([hall.x,hall.y,hall.dir],[40,44,3])
+  assert.ok(!map.free(40,45,0)&&map.free(40,42,0))
+  assert.equal(town.relocate(hall,town.footprint('center',40,43,1)),'')
+  const next=s.next,h=g.reopen()
+  for(const game of [g,h]){
+    const b=game.findHome(0),u=game.get(worker.id)
+    assert.deepEqual([b.id,b.x,b.y,b.dir,b.lv],[hall.id,40,43,1,2])
+    assert.deepEqual(b.queue,queue)
+    assert.deepEqual(b.rally,{x:42,y:41})
+    assert.deepEqual([u.inside,u.x,u.y],[b.id,40,43])
+    for(const p of [u.home,game.map.home[0],game.s.capitals[0]])assert.deepEqual(p,{x:40,y:43})
+    assert.ok(game.map.free(40,45,0)&&!game.map.free(40,42,0))
+  }
+  const u=h.get(worker.id),b=h.findHome(0)
+  h.army.release(u)
+  assert.deepEqual([u.job,u.target],['gather',resource])
+  assert.ok(h.map.free(u.x,u.y,0))
+  for(let i=0;i<120&&b.queue.length>1;i++)h.tick(.1)
+  const recruit=h.s.units.find(v=>!v.side&&v.type==='villager'&&v.id>=next)
+  assert.deepEqual(recruit?.goal,b.rally)
+  h.tick(13)
+  assert.ok(!b.queue.length&&h.s.factions[0].tech.handcart)
+})
+
+test('地标不能迁入封死的院子，拒绝迁址后原工人继续升代',()=>{
+  const g=headless(),{town,army,s,map}=g
+  g.action('start')
+  s.ai.next=-1
+  const p=town.footprint('guild',15,52,1)
+  for(let x=-3;x<=3;x++)for(let y=-3;y<=3;y++)if(Math.max(Math.abs(x),Math.abs(y))===3)
+    town.building(0,town.footprint('wall',p.x+x,p.y+y),true)
+  army.reveal()
+  const [site]=town.place(0,[town.locate('guild',0,map.home[0],11,true)])
+  g.tick(4)
+  assert.ok(site.work>0&&!site.built)
+  const before=[site.x,site.y,site.dir,site.work]
+  assert.match(town.relocate(site,p),/村民无法到达/)
+  assert.deepEqual([site.x,site.y,site.dir,site.work],before)
+  g.tick(38)
+  assert.ok(site.built)
+  assert.equal(s.factions[0].age,2)
+})
+
+test('四面朝向的城堡从各自正门出兵，按 X 转向后驻军改从新门离开',()=>{
+  const g=headless(),{s,town,army}=g
+  g.action('start')
+  s.ai.next=-1
+  s.factions[0].age=3
+  const doors=[[0,2],[-2,0],[0,-2],[2,0]]
+  const castles=doors.map((_,dir)=>town.building(0,town.footprint('castle',8+dir*7,54,dir),true))
+  const guards=castles.map(b=>army.spawn(0,'sword',{x:b.x-2,y:b.y}))
+  for(const [i,b] of castles.entries()){
+    assert.equal(army.shelter([guards[i]],b),1)
+    assert.ok(town.queue(b,'train','knight'))
+  }
+  const start=s.next
+  g.tick(13.5)
+  const riders=s.units.filter(u=>!u.side&&u.type==='knight'&&u.id>=start)
+  assert.equal(riders.length,4)
+  const atDoor=(b,u)=>{
+    const [dx,dy]=doors[b.dir]
+    assert.deepEqual([u.x,u.y],[b.x+dx,b.y+dy])
+    assert.ok(Math.cos(u.heading-Math.atan2(dy,dx))>.99999)
+  }
+  for(const [i,b] of castles.entries()){
+    const guard=guards[i]
+    assert.equal(guard.inside,b.id)
+    atDoor(b,riders.find(u=>g.FrostMap.dist(u,b)<3))
+    s.selected=[b.id]
+    g.key('KeyX')
+    assert.equal(b.dir,(i+1)%4)
+    army.release(guard)
+    assert.ok(!guard.inside)
+    atDoor(b,guard)
+  }
+})
+
 test('默认选址不会封住主城采集者，村民能走出果丛',()=>{
   const g=headless(),{town,s,map,army}=g
   g.action('start')
@@ -489,6 +623,203 @@ test('连续筑墙、升级、改门，封闭区域的城门完工立刻开放�
   h.army.order([u],out)
   h.tick(5)
   assert.ok(h.FrostMap.dist(u,out)<.6)
+})
+
+test('旧档半血墙门迁移、升级、研究城垛和改门时保留受损比例',()=>{
+  const g=headless(),{s,town}=g
+  g.action('start')
+  s.ai.next=-1
+  s.autoWork=false
+  s.factions[0].age=3
+  const wall=town.building(0,town.footprint('wall',14,54),true)
+  const gate=town.building(0,town.footprint('gate',16,54),true)
+  // Reproduce the previous save format before the higher base durability.
+  wall.max=210;wall.hp=105;gate.max=310;gate.hp=155
+  const h=g.reopen(),w=h.get(wall.id),door=h.get(gate.id)
+  for(const [b,levels] of [[w,[1200,2280,3600]],[door,[960,1824,2880]]]){
+    for(const [i,max] of levels.entries()){
+      if(i)assert.ok(h.town.upgrade(b))
+      assert.deepEqual([b.lv,b.max,b.hp],[i+1,max,max/2])
+    }
+  }
+  const academy=h.town.building(0,h.town.locate('university',0,h.map.home[0]),true)
+  assert.ok(h.town.queue(academy,'tech','stonework'))
+  h.tick(15)
+  assert.deepEqual([w.max,w.hp,door.max,door.hp],[4860,2430,3888,1944])
+  assert.ok(h.town.upgrade(w,true))
+  const j=h.reopen(),converted=j.get(w.id)
+  assert.deepEqual([converted.type,converted.lv,converted.max,converted.hp],['gate',3,3888,1944])
+  assert.ok(j.map.free(14,54,0)&&!j.map.free(14,54,1))
+})
+
+test('一级城墙抵挡刀枪与箭矢，冲车和野战炮能够实战破墙并打通道路',()=>{
+  for(const [type,first] of Object.entries({sword:8,archer:1,knight:5,musketeer:7,ram:111,cannon:187})){
+    const g=headless(),{army,town,map,s}=g
+    g.action('start')
+    army.callWave()
+    s.ai.next=-1
+    s.autoWork=false
+    const wall=town.building(0,town.footprint('wall',14,54),true)
+    const x=['archer','musketeer','cannon'].includes(type)?10:13
+    const unit=army.spawn(1,type,{x,y:54})
+    army.reveal()
+    army.order([unit],wall,'attack')
+    for(let i=0;i<80&&wall.hp===wall.max;i++)g.tick(.05)
+    assert.equal(wall.max-wall.hp,first,type+' 首击伤害')
+    g.tick(14)
+    assert.ok(wall.hp>0&&!map.free(wall.x,wall.y,1))
+    if(type==='ram'||type==='cannon'){
+      assert.ok(wall.hp<wall.max*.5)
+      g.tick(15)
+      assert.ok(wall.hp===0&&map.free(wall.x,wall.y,1))
+      assert.ok(s.ruins.some(b=>b.id===wall.id))
+    }else assert.ok(wall.hp>wall.max*.9&&wall.hp<wall.max-first,type+' 持续攻墙伤害异常')
+  }
+})
+
+test('敌墙和闭门拦截陆海直射，弓箭和投石可越墙，常开门和己方墙不拦截',()=>{
+  for(const [type,x,blocked,fort='wall',side=1,open=false] of [
+    ['crossbow',15,true],['musketeer',14,true],['gunner',13,true],['cannon',12,true],
+    ['ballista',17,true],['warship',17,true],['musketeer',14,true,'gate'],
+    ['musketeer',14,false,'gate',1,true],['musketeer',14,false,'wall',0],
+    ['archer',15,false],['horsebow',16,false],['onager',13,false]
+  ]){
+    const g=headless(),{army,s,town,map}=g
+    g.action('start')
+    army.callWave()
+    s.ai.next=-1
+    const boat=type==='ballista'||type==='warship'
+    const wall=town.building(side,town.footprint(fort,17,boat?39:54),true)
+    if(open){wall.open=true;map.rebuild()}
+    const target=army.spawn(1,'sword',boat?{x:17,y:41}:{x:20,y:54})
+    target.stance=3
+    const unit=army.spawn(0,type,{x,y:boat?map.river(x):54})
+    army.reveal()
+    assert.ok(army.visible(target))
+    army.order([unit],target,'attack')
+    g.tick(2.1)
+    assert.equal(unit.target,target.id)
+    assert.equal(wall.hp<wall.max,blocked,type+' 对'+fort+' 的命中')
+    assert.equal(target.hp<target.max,!blocked,type+' 对墙后目标的命中')
+  }
+})
+
+test('弹丸到门前关门会被拦下，飞过门后关门不会倒追回撞',()=>{
+  for(const late of [false,true]){
+    const g=headless(),{s,town,army,map}=g
+    g.action('start')
+    army.callWave()
+    s.ai.next=-1
+    const gate=town.building(1,town.footprint('gate',15,54),true)
+    gate.open=true;map.rebuild()
+    const target=army.spawn(1,'sword',{x:20,y:54})
+    target.stance=3
+    const gun=army.spawn(0,'cannon',{x:12,y:54})
+    army.reveal()
+    army.order([gun],target,'attack')
+    for(let i=0;i<100&&!s.shots.length;i++)g.tick(1/60)
+    const shot=s.shots.find(v=>v.source===gun.id)
+    assert.ok(shot)
+    if(late)g.tick(shot.left*.72)
+    const x=shot.x+(shot.tx-shot.x)*(1-shot.left/shot.total)
+    assert.ok(late?x>gate.x+.5:x<gate.x-.5)
+    gate.open=false;map.rebuild()
+    g.tick(shot.left+.07)
+    assert.equal(gate.hp<gate.max,!late)
+    assert.equal(target.hp<target.max,late)
+    assert.ok(s.fx.some(v=>v.kind==='blast'&&Math.abs(v.x-(late?target.x:gate.x))<=.501))
+  }
+})
+
+test('敌我野战炮都先打穿挡路城墙，再继续命中原目标，不改打近处诱饵',()=>{
+  for(const side of [0,1]){
+    const g=headless(),{s,town,army}=g
+    g.action('start')
+    army.callWave()
+    s.ai.next=-1
+    s.autoWork=false
+    const wall=town.building(1-side,town.footprint('wall',17,54),true)
+    const target=army.spawn(1-side,'sword',{x:20,y:54})
+    const bait=army.spawn(1-side,'sword',{x:13,y:58})
+    target.stance=bait.stance=3
+    const gun=army.spawn(side,'cannon',{x:12,y:54})
+    army.reveal()
+    army.order([gun],target,'attack')
+    for(let i=0;i<320&&wall.hp>0;i++){
+      g.tick(.1)
+      assert.equal(target.hp,target.max)
+      assert.equal(gun.target,target.id)
+    }
+    assert.equal(wall.hp,0)
+    g.tick(5)
+    assert.ok(target.hp<target.max&&target.hp>0)
+    assert.equal(gun.target,target.id)
+    assert.equal(bait.hp,bait.max)
+  }
+})
+
+test('冲车进攻城内磨坊时优先走缺口，完全封闭时只破一段墙并继续原攻击命令',()=>{
+  for(const gap of [true,false]){
+    const g=headless(),{army,town,map,s}=g
+    g.action('start')
+    army.callWave()
+    s.ai.next=-1
+    const mill=town.building(1,town.footprint('mill',16,54),true),walls=[]
+    for(let x=13;x<=20;x++)for(let y=51;y<=58;y++){
+      if(x!==13&&x!==20&&y!==51&&y!==58)continue
+      if(gap&&x===13&&y===56)continue
+      walls.push(town.building(1,town.footprint('wall',x,y),true))
+    }
+    const ram=army.spawn(0,'ram',{x:8,y:54})
+    const scout=army.spawn(0,'scout',{x:11,y:57})
+    scout.stance=3
+    army.reveal()
+    assert.ok(army.visible(mill))
+    assert.equal(map.reachable(ram,mill,army.reach(ram)),gap)
+    army.order([ram],mill,'attack')
+    for(let i=0;i<42&&mill.hp>0;i++){
+      assert.equal(ram.target,mill.id)
+      g.tick(1)
+    }
+    assert.equal(mill.hp,0)
+    const damaged=walls.filter(w=>w.hp<w.max)
+    assert.equal(damaged.length,gap?0:1)
+    if(!gap)assert.equal(damaged[0].hp,0)
+    assert.ok(map.reachable(scout,mill,army.reach(scout)))
+  }
+})
+
+test('围墙遭袭后读档也要等五秒才能抢修、六秒才能搬迁，原工人跟到新址修完',()=>{
+  const g=headless(),{s,town,army}=g
+  g.action('start')
+  s.ai.next=-1
+  s.autoWork=false
+  const wall=town.building(0,town.footprint('wall',14,54),true)
+  const worker=army.spawn(0,'villager',{x:13,y:54})
+  const next=town.footprint('wall',17,54,1)
+  army.reveal()
+  assert.equal(town.relocationError(wall,next),'')
+  army.harm(wall,wall.max/4,1,'ram')
+  const damaged=wall.hp
+  town.assignGroup([worker],[wall],'repair')
+  g.tick(4)
+  assert.equal(wall.hp,damaged)
+  const h=g.reopen(),b=h.get(wall.id),u=h.get(worker.id)
+  h.tick(.8)
+  assert.equal(b.hp,damaged)
+  assert.ok(h.town.relocate(b,next))
+  h.tick(.7)
+  assert.ok(b.hp>damaged&&b.hp<b.max)
+  assert.ok(h.town.relocate(b,next))
+  assert.deepEqual([b.x,b.y,b.dir],[14,54,0])
+  h.tick(1)
+  assert.equal(h.town.relocate(b,next),'')
+  assert.ok(h.FrostMap.range(u,b)>1)
+  h.tick(2)
+  assert.ok(u.target===b.id&&u.job==='repair'&&h.FrostMap.range(u,b)<=1)
+  h.tick(6)
+  assert.deepEqual([b.x,b.y,b.dir,b.hp],[17,54,1,b.max])
+  assert.notEqual(u.job,'repair')
 })
 
 test('本土磨坊遭袭时，警戒中的远处骑兵、步兵和弓手会驰援并在战后归位',()=>{

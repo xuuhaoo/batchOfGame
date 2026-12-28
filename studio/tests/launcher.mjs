@@ -147,6 +147,9 @@ async function layout(page,press,sizes,mobile) {
 
 async function openGame(page,press,expected,number=1,random=false) {
   await lobby(page)
+  // Leave in-flight covers time to finish before keyboard navigation.
+  // Off-screen lazy covers may never issue a request in a small viewport.
+  await page.waitForLoadState('networkidle')
   const previous=random ? await page.evaluate(()=>localStorage.getItem('seven.last')) : null
   await Promise.all([
     page.waitForURL(url=>url.searchParams.has('arcade') && url.href.split('?')[0]!==home),
@@ -173,6 +176,9 @@ async function goHome(page,press,id,menu='#pause') {
   await press(menu)
   const link='dialog[open] a.quiet'
   assert.equal(await page.locator(link).innerText(),'返回游戏厅')
+  // Let the offline preload finish before unloading this document. An
+  // interrupted image request during navigation also emits requestfailed.
+  if(catalog.find(game=>game.id===id)?.art)await page.waitForLoadState('networkidle')
   await Promise.all([page.waitForURL(home),press(link)])
   assert.equal(await page.evaluate(()=>localStorage.getItem('seven.last')),id,'上一款游戏记录失效')
   await lobby(page)
