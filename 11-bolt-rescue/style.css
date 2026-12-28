@@ -91,14 +91,3 @@ dialog .key[data-cmd=continue]{white-space:normal;overflow-wrap:anywhere;word-br
 dialog .forever .key[data-cmd=infinite]{flex:0 0 auto}
 dialog .forever .key[data-cmd=continue]{max-width:calc(100% - 89px)}
 dialog .key[data-cmd=continue] b{flex-shrink:0}
-dialog .key[data-cmd=journey]{max-width:100%;white-space:normal;overflow-wrap:anywhere}
-.camp-log{padding:0 12px;border-radius:16px;border:1px solid #bacfdc;background:linear-gradient(140deg,#eaf6fe,#fff5e3);font-size:14px;overflow-wrap:anywhere}
-.camp-log summary{cursor:pointer;color:#153d58;min-height:44px;padding:12px 0;line-height:1.45}
-.camp-log summary::marker{color:#1d6da7}
-.camp-log summary:focus-visible{outline:3px solid #1d6da7;outline-offset:1px;border-radius:5px}
-.camp-log p,dialog .camp-note{font-size:14px;color:#3c5266;font-weight:680;line-height:1.58;margin:8px 0}
-.camp-log[open] summary{border-bottom:1px solid #c3d8e2}
-.camp-log div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
-.camp-log span{padding:6px 1px;background:#fffdf2;border-radius:8px;box-shadow:0 1px 0 #bd9c7b88;color:#744321}
-.camp-log p b{font:inherit;display:inline-block;white-space:nowrap;padding-inline:2px}
-.camp-log p b:not(:last-child)::after{content:'、'}

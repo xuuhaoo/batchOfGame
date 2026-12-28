@@ -22,24 +22,88 @@ const InkRally=(()=>{
     return true
   }
   function penRules(s){
-    const banks=ledges(s)
+    const banks=ledges(s),piers=banks.slice(2)
+    const [left,top,right,bottom]=s.ledges
     function adjust([x,y]){
-      // Let a finger land anywhere on the lip. Do not move other endpoints
-      // across the gap or constrain the player to the suggested path.
-      for(const [a,b,d] of banks){
-        if(x>=a-4&&x<=d+4&&y>b-6&&y<b+26)y=b-6
+      for(const [a,b,d] of piers){
+        if(x>=a&&x<=d&&y>b+radius&&y<b+26)y=b+radius
       }
       return [x,y]
+    }
+    // Keep the player's handles separate from the sampled centreline. Fit
+    // each approach in world x, so a stroke drawn backwards has the same
+    // tangent and the same ink cost. Airborne and short strokes can still fall.
+    function profile(input){
+      if(!input.length)return {nodes:[],road:[]}
+      const backwards=input[0][0]>input.at(-1)[0]
+      const nodes=input.map(p=>p.slice())
+      if(backwards)nodes.reverse()
+      function join(x,y,dir){
+        const i=dir>0?0:nodes.length-1,[u,v]=nodes[i]
+        if((u-x)*dir>12||Math.abs(v-y)>32)return false
+        nodes[i]=[x+dir*Math.min(-10,(u-x)*dir),y+radius]
+        // A pen often dwells just past the lip while the finger moves
+        // down. One handle on the bearing replaces that whole vertical run.
+        while(nodes.length>2){
+          const j=dir>0?1:nodes.length-2
+          if((nodes[j][0]-x)*dir>26)break
+          nodes.splice(j,1)
+        }
+        return true
+      }
+      const start=join(left,top,1),end=join(right,bottom,-1)
+      const road=[nodes[0]]
+      for(let i=1;i<nodes.length;i++){
+        const p=nodes[i-1],q=nodes[i]
+        const enter=start&&i===1,leave=end&&i===nodes.length-1
+        if(!enter&&!leave){road.push(q);continue}
+        const x0=enter?left:p[0],x1=leave?right:q[0],width=x1-x0
+        if(width<=26){
+          // Preview a short unfinished approach without drawing a wall.
+          const anchor=enter?p:q,tip=enter?q:p
+          const rise=Math.max(0,width-3)**2/48
+          tip[1]=clamp(tip[1],anchor[1]-rise,anchor[1]+rise)
+          if(enter&&width>0)road.push([x0,p[1]])
+          if(leave&&width>0)road.push([x1,q[1]])
+          road.push(q)
+          continue
+        }
+        // Integrate the grade over the approach. On a downhill exit,
+        // grade ∝ distance^1.5 also takes curvature to zero at the bank,
+        // avoiding a sudden release of the compressed suspension.
+        const dy=q[1]-p[1]
+        const landing=leave&&!enter&&dy>0,power=landing?1.5:1
+        const ramp=landing?Math.min(38,width*.72):Math.min(enter&&!leave&&dy<0?22:34,width*.8)
+        const slope=dy/(width-(enter+leave)*ramp*power/(power+1))
+        const n=Math.ceil(ramp/4)
+        if(enter){
+          road.push([x0,p[1]])
+          for(let j=1;j<=n;j++){
+            const d=ramp*j/n
+            road.push([x0+d,p[1]+slope*d*d/(2*ramp)])
+          }
+        }
+        if(leave){
+          for(let j=n;j>0;j--){
+            const d=ramp*j/n
+            road.push([x1-d,q[1]-slope*d*(d/ramp)**power/(power+1)])
+          }
+          road.push([x1,q[1]])
+        }
+        road.push(q)
+      }
+      if(backwards){nodes.reverse();road.reverse()}
+      return {nodes,road}
     }
     function valid(p,q){
       if(p[1]>water-5)return '河水里托不住路，往上挪一点'
       for(const [a,b,d] of banks){
-        if(intersects(p,q,a-2,b-3,d+2,800))return '线要画在地面上方'
+        if(intersects(p,q,a,b+radius+.01,d,800))return '线要画在地面上方'
       }
-      if(intersects(p,q,2,s.ledges[1]-54,94,s.ledges[1]))return '从车头前面起笔，给轮胎留点空间'
+      if(intersects(p,q,2,top-54,94,top+radius))return '从车头前面起笔，给轮胎留点空间'
       return ''
     }
-    return {valid,adjust}
+    return {valid,adjust,profile}
   }
   function hazards(s,age){
     return (s.saws||[]).map(([x,y,r,high,travel=0,period=1])=>({
@@ -93,7 +157,9 @@ const InkRally=(()=>{
       b.createFixture(new Box((u-x)/ppm/2,220/ppm),{filterMaskBits:2,friction:ice?.018:1.14})
       b.createFixture(new Box((u-x)/ppm/2,220/ppm,V(0,seat)),{filterMaskBits:1,friction:ice?.018:1.14})
     }
-    const bridge=Ink.deck(world,points,radius)
+    // Construct bodies in travel order. The sequential constraint solver
+    // must see identical joints even when the user started on the far side.
+    const bridge=Ink.deck(world,points[0][0]>points.at(-1)[0]?points.slice().reverse():points,radius)
     const car=world.createDynamicBody({position:V(startX,startY),angularDamping:.42,linearDamping:.016,bullet:true,userData:'car'})
     // A lightweight cabin and a dense battery below the cockpit move the
     // centre of mass down without artificially rotating the buggy upright.
@@ -327,8 +393,8 @@ const InkRally=(()=>{
 
 
   function simulate(s){
-    const {adjust,valid}=penRules(s)
-    const p=Ink.simplify(s.sample.map(adjust))
+    const {adjust,valid,profile}=penRules(s)
+    const {road:p}=profile(Ink.simplify(s.sample.map(adjust)))
     if(p.some((q,i)=>valid(q,p[Math.max(0,i-1)]))||Ink.length(p)>s.ink[1])return false
     const ride=makeRide(s,p)
     for(let i=0;i<389&&!ride.done;i++)ride.update(1/60)
@@ -778,7 +844,8 @@ const InkRally=(()=>{
   function create(api,s,index,old){
     const mood=s.mood??Math.floor(index/5)%4,seed=s.seed??(index+6)
     const first=index===0, limit=s.ink[0],target=Math.floor(100*(1-s.ink[1]/limit)+.00001)
-    const par=limit*(1-target*.01), origin=s.sample[0]
+    const rules=penRules(s),hint=rules.profile(Ink.simplify(s.sample.map(rules.adjust)))
+    const par=limit*(1-target*.01), origin=hint.nodes[0]
     const info=focusMessage(s,index)
     const board=document.getElementById('board')
     board.style.setProperty('--pointer','crosshair')
@@ -833,7 +900,7 @@ const InkRally=(()=>{
     let ride=null,f=atRest(s),slow=!!old?.slow,guide=false,ageFx=0,marks=old?.marks||null
     let previous=old?.points||[],nextHum=0,nextSkid=0,nextHit=0,started=false,fail=null,hiddenGuide=false
     scene(api,s,mood,seed)
-    const pen=Ink.pen({api,limit,origin,...penRules(s),launch,changed:actions})
+    const pen=Ink.pen({api,limit,origin,...rules,launch,changed:actions})
     if(previous.length)pen.reset(previous)
     const isRunning=()=>!!ride
     function launch(pts){
@@ -1023,16 +1090,16 @@ const InkRally=(()=>{
       }else if(ride)Ink.paint(c,f.road,radius,true,f.failure==='cut')
       else{
         if(guide||first&&!hiddenGuide&&pen.mode!=='edit'){
-          Ink.guide(c,s.sample,t,api.reduced,pen.mode==='idle')
+          Ink.guide(c,hint.road,t,api.reduced,pen.mode==='idle')
           if(!pen.pts.length){
             c.save()
             c.globalAlpha=.58
-            paintStrips(c,s.sample)
+            paintStrips(c,hint.road)
             c.restore()
           }
         }
         else if(pen.mode==='idle'){
-          for(const [x,y] of [[a-12,b-9],[u+12,v-9]]){
+          for(const [x,y] of [[a-12,b+radius],[u+12,v+radius]]){
             dot(c,x,y,8.8+Math.sin(4*t)*1.4,'#fff8','#fffef3',1.6)
             dot(c,x,y,5.2,'#ffb826','#af5d14',1.2)
           }
@@ -1052,8 +1119,7 @@ const InkRally=(()=>{
       if(f.failure==='overshoot'&&!api.reduced)c.translate(ageFx*Math.max(125,f.speed),ageFx*ageFx*360)
       vehicle(c,f,t,mood,api.reduced)
       c.restore()
-      pen.draw(c,radius,true)
-      if(!ride)paintStrips(c,pen.pts)
+      pen.draw(c,radius,true,paintStrips)
       if(marks&&(ride||pen.mode==='edit'&&time<3.6))marker(c,...marks,t)
       if(f.failure==='water'){
         for(let i=0;i<3;i++){
@@ -1077,7 +1143,7 @@ const InkRally=(()=>{
       after(dt){ageFx+=dt;if(f.split){ride.fall(dt);f=ride.frame()}},hint:showHint,retryLabel:'修改这条路',recoverText:'重新画',recover:api.reset,
       snapshot(){return {points:pen.pts,marks,slow,strips:strips.join('')}},
       destroy(){status.remove()},
-      get state(){return {frame:f,mode:pen.mode,strips:strips.join(''),points:pen.pts,used:pen.used,hint:guide,slow}}
+      get state(){return {frame:f,mode:pen.mode,strips:strips.join(''),points:pen.pts,road:pen.road,used:pen.used,hint:guide,slow}}
     }
   }
   return {create,endless}

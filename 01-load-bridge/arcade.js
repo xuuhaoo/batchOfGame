@@ -161,18 +161,26 @@ const Game=(()=>{
     case 'motor':hit('sawtooth',90,155,.13,.046);break
   }
  }
- function clearInput(){keys.clear();held=null;round?.cancel?.()}
+ let gestureScale=0
+ function clearInput(){gestureScale=0;keys.clear();held=null;round?.cancel?.()}
+ let width=432,height=800
  function resize(){
    const w=window.innerWidth,h=window.innerHeight,desk=w>=650&&h>=640
-   const scale=Math.min(w/432,(h-(desk?32:0))/800)
    const stage=$('stage')
+   if(cfg.viewport){
+     ;({width,height}=cfg.viewport(w,h))
+     stage.style.width=width+'px'
+     stage.style.height=height+'px'
+   }
+   const scale=Math.min(w/width,(h-(desk&&!cfg.viewport?32:0))/height)
    stage.style.setProperty('--scale',scale)
-   const wide=h<620&&w-432*scale>=244
+   const wide=!cfg.viewport&&h<620&&w-width*scale>=244
    stage.classList.toggle('sides',wide)
    stage.style.setProperty('--counter',Math.min(2.8,1/scale))
-   const k=clamp(Math.max(1.5,devicePixelRatio*scale),1.5,2.5)
-   $('board').width=Math.round(432*k);$('board').height=Math.round(800*k)
-   c.setTransform($('board').width/432,0,0,$('board').height/800,0,0);c.lineJoin=c.lineCap='round'
+   const k=clamp(devicePixelRatio*scale,cfg.viewport?1:1.5,cfg.viewport?2:2.5)
+   $('board').width=Math.round(width*k);$('board').height=Math.round(height*k)
+   c.setTransform($('board').width/width,0,0,$('board').height/height,0,0);c.lineJoin=c.lineCap='round'
+   round?.resize?.()
  }
  const toast=(str,time=1.65,y=145)=>{
   const el=$('toast');el.textContent=str;el.style.top=y+'px';el.toggleAttribute('data-show',!!str);toastDuration=time
@@ -182,7 +190,7 @@ const Game=(()=>{
   for(let j=0;j<n;j++){const a=Math.random()*6.28,v=power*(45+140*Math.random());fx.push({x,y,vx:v*Math.cos(a),vy:v*Math.sin(a)-65,l:.3+Math.random()*.45,col:Array.isArray(col)?col[j%col.length]:col,r:2+Math.random()*4})}
  }
  function notice(x,y,text,col='#fff',size=21){
-  fx.push({x:clamp(x,44,388),y,vy:-54,vx:0,l:.86,col,text,size})
+  fx.push({x:clamp(x,44,width-44),y,vy:-54,vx:0,l:.86,col,text,size})
  }
  function actions(items){
    const panel=$('toolbar')
@@ -205,7 +213,7 @@ const Game=(()=>{
  const endlessNo=(i=level)=>cfg.endless&&i>=cfg.levels.length?i-cfg.levels.length+1:0
  const challengeIndex=n=>cfg.levels.length-1+Math.max(1,Math.floor(n)||1)
  const nextIndex=()=>level<Number.MAX_SAFE_INTEGER-512?level+1:cfg.levels.length
- function label(){return level===-1?'自由造桥':endlessNo()?'无尽 '+endlessNo():'第 '+(level+1)+' 关'}
+ function label(){return cfg.session?cfg.title:level===-1?'自由造桥':endlessNo()?'无尽 '+endlessNo():'第 '+(level+1)+' 关'}
  function header(){
    $('round').textContent=label()
    $('name').textContent=spec.title
@@ -216,7 +224,8 @@ const Game=(()=>{
  function load(i,retry=false){
    const building=i===-1&&!!cfg.builder
    if(!Number.isSafeInteger(i)||i<0&&!building)i=0
-   if(!cfg.endless)i=Math.min(i,cfg.levels.length-1)
+   if(cfg.session)i=0
+   else if(!cfg.endless)i=Math.min(i,cfg.levels.length-1)
    sheet.close();clearInput()
    if(i!==level){losses=0;helped=false}
    let old=retry?round?.snapshot?.():null
@@ -225,12 +234,11 @@ const Game=(()=>{
      if(i===suspended.i)old=suspended.draft
      suspended=null
    }
-   cfg.journey?.enter(i,retry)
    round?.destroy?.()
-   level=i;if(!building){storage.current=i;if(i<cfg.levels.length)storage.campaign=i}
+   level=i;if(!building&&!cfg.session){storage.current=i;if(i<cfg.levels.length)storage.campaign=i}
    ending=null;now=0;speed=1;offset=0;previous=0;delay=0;fx.length=0;actions([]);toast('')
    const n=endlessNo()
-   spec=building?cfg.builder.spec(cfg.levels):n?cfg.endless(n):cfg.levels[i]
+   spec=cfg.session|| (building?cfg.builder.spec(cfg.levels):n?cfg.endless(n):cfg.levels[i])
    if(n){
     storage.challenge=n
     storage.recent=[n,...storage.recent.filter(v=>v!==n)].slice(0,96)
@@ -252,11 +260,6 @@ const Game=(()=>{
    if(won){
      sfx('win')
      if(level>=0&&(!record||record.stars<=stars))storage.records[level]={stars,performance}
-     if(cfg.journey){
-       storage.current=nextIndex()
-       if(storage.current<cfg.levels.length)storage.campaign=storage.current
-       else storage.challenge=endlessNo(storage.current)
-     }
      if(endlessNo()){
        storage.cleared=(storage.cleared||0)+1
        if(stars===3)storage.triples=(storage.triples||0)+1
@@ -264,7 +267,7 @@ const Game=(()=>{
        storage.challenge=endlessNo(storage.current)
      }
      save()
-     for(let i=0;i<4;i++)burst(45+112*i,245,['#ffd83a','#ff7947','#56ebbf','#fff','#5bbaff'],22,1.65)
+     for(let i=0;i<4;i++)burst((45+112*i)*width/432,height*.31,['#ffd83a','#ff7947','#56ebbf','#fff','#5bbaff'],22,1.65)
    }else{losses++;sfx('lose')}
  }
  const rating=k=>`<div class="stars" aria-label="${k} 颗星"><span>${'★'.repeat(k)}</span>${'★'.repeat(3-k)}</div>`
@@ -290,7 +293,7 @@ const Game=(()=>{
   show('infinite',cfg.title+'　·　无尽挑战','挑一局',
    '<p class="recap">累计过关 '+(storage.cleared||0)+' 次　·　三星 '+(storage.triples||0)+' 次</p>'+
    row(btn('continue','开玩第 '+n+' 局','primary','play'))+
-   (cfg.journey?'<p>营地会随每一局扩建。跳到其他局可以独立练习，主线进度会保留。</p>':'<p>相同局号会生成相同挑战。换关或关闭后，从该局开头再玩。</p>')+
+   '<p>相同局号会生成相同挑战。换关或关闭后，从该局开头再玩。</p>'+
    '<form class="rows" id="challenge-form"><label for="challenge">局号</label><input type="text" inputmode="numeric" maxlength="16" pattern="[1-9][0-9]{0,15}" required autocomplete="off" id="challenge" value="'+n+'"><button class="key blue" type="submit">前往</button></form>'+
    (recent.length?'<p>最近玩过</p><div class="history">'+recent.map(k=>'<button class="past" data-level="'+challengeIndex(k)+'">#'+k+rating(storage.records[challengeIndex(k)]?.stars||0)+'</button>').join('')+'</div>':'')+
    row(btn('list','选关','','levels'),btn('close','返回')))
@@ -306,35 +309,21 @@ const Game=(()=>{
     load(challengeIndex(n))
   }
  }
- function journeyButton(){
-   if(!cfg.journey)return ''
-   const n=cfg.journey.frontier(),chapter=endlessNo(n)?'无尽 '+endlessNo(n):'第 '+(n+1)+' 关'
-   const a=cfg.journey.journal()
-   const short=k=>k>99999999?Math.floor(k/1e8)+'亿':k>9999?Math.floor(k/1e4)+'万':k
-   const here=n===level&&!ending
-   const intro=here?'选其他关卡会进入练习，保留主线营地。':'当前为练习进度，主线营地已保留。'
-   const stats=a?'<details class="camp-log"><summary>营地手账　'+short(a.residents)+' 人 · '+a.rank+' 级炉 · '+a.wood+' 木</summary>'+
-     '<p>'+chapter+'　炉温 '+a.heat+'　背包 '+a.wood+' 木</p>'+
-     (a.buildings.length?'<div>'+a.buildings.map(([name,k])=>'<span>'+name+' '+short(k)+' 级</span>').join('')+'</div>':'')+
-     (a.people.length?'<p>最近回营　'+a.people.slice().reverse().map(name=>'<b>'+name+'</b>').join('<wbr>')+'</p>':'<p>接回第一位伙伴，营地就有了新帮手。</p>')+'</details>':''
-   return stats+'<p class="camp-note">'+(ending?'每次过关都会保留营地。练习进度单独保存。':intro)+'</p>'+
-     (here?'':row(btn('journey','回到营地 · '+chapter,'blue','home')))
- }
  function list(){
    show('list',cfg.title+'　·　'+all()+' / '+cfg.levels.length*3+' 星','选择关卡',
      (cfg.endless?'<div class="forever">'+btn('continue','<b>∞</b> '+(storage.challenge?'继续第 '+storage.challenge+' 局':'无尽挑战'),'blue')+btn('infinite','挑一局')+'</div>':'')+
      (cfg.builder?row(btn('builder','自由造桥','green','edit'),btn('lesson','拱桥教学')):'')+
      '<div class="levelset">'+cfg.levels.map((s,i)=>`<button data-level="${i}" aria-label="第${i+1}关 ${s.title}，${storage.records[i]?.stars||0}星" class="${level===i?'current ':''}${storage.records[i]?'done':''}">${i+1}${rating(storage.records[i]?.stars||0)}</button>`).join('')+'</div>'+
-     journeyButton()+((canSave&&(!cfg.journey||cfg.journey.available()))?'':'<p>当前浏览器仅在本次游戏保留记录</p>')+row(btn('close','返回','primary'))+home())
+     (canSave?'':'<p>当前浏览器仅在本次游戏保留记录</p>')+row(btn('close','返回','primary'))+home())
  }
  function pause(){
   if(ending)return result()
-  cfg.journey?.flush()
+  round?.flush?.()
   const assist=cfg.assist?btn('assist',(storage.assist?'关闭':'开启')+cfg.assist):''
-  show('pause',cfg.title+' · '+label(),'游戏暂停',
+  show('pause',cfg.session?cfg.title:cfg.title+' · '+label(),'游戏暂停',
     '<p class="help">'+cfg.help+(cfg.assist?'\n'+cfg.assistHelp:'')+'</p>'+
     row(btn('close','继续游戏','primary','play'))+
-    row(btn('list','选关','','levels'),btn('retry','重来','','restart'))+
+    (cfg.session?'':row(btn('list','选关','','levels'),btn('retry','重来','','restart')))+
     row(btn('sound',storage.mute?'音效关':'音效开','',storage.mute?'mute':'sound'),assist)+(endlessNo()?row(btn('next','换一局','','next'),btn('infinite','挑一局')):'')+home())
   round.pauseOptions?.(sheet,btn)
  }
@@ -373,7 +362,6 @@ const Game=(()=>{
     case 'return':if(cfg.builder)back();break
     case 'lesson':if(cfg.builder)load(cfg.builder.lesson);break
     case 'settings':if(cfg.builder){load(-1,true);round.settings?.()}break
-    case 'journey':if(cfg.journey)load(cfg.journey.frontier());break
     case 'retry':load(level,true);break
     case 'recover':{sheet.close();ending=null;speed=1;previous=0;fx.length=0;round.recover();break}
     case 'retryhint':if(cfg.assist&&!storage.assist){storage.assist=true;load(level,true);toast('已开启'+cfg.assist+'，可在暂停页关闭',2.5)}else{load(level,true);hint()}break
@@ -391,10 +379,11 @@ const Game=(()=>{
  }
  function back(){load(suspended?.i??storage.current??0)}
  const api={toast,burst,notice,sfx,actions,hint,keys,icon,reduced,draw,loadScripts,
+  get width(){return width},get height(){return height},
   get time(){return now},get assisted(){return !!storage.assist},get helped(){return helped},get losses(){return losses},
   get level(){return level},get endless(){return endlessNo()},get spec(){return spec},get speed(){return speed},get scene(){return $('scene')},
   build(){if(cfg.builder)load(-1)},back,lesson(){if(cfg.builder)load(cfg.builder.lesson)},
-  showOptions(title,body){show('options',cfg.title+'　/　'+label(),title,body);return sheet},
+  showOptions(title,body){show('options',cfg.session?cfg.title:cfg.title+'　/　'+label(),title,body);return sheet},
   speedTo(s){speed=clamp(s,.2,4)},pause,reset:()=>load(level),retry:()=>load(level,true),
   // Credit a completed qualification while the same live simulation continues.
   certify(title,msg,n,perf){
@@ -405,20 +394,20 @@ const Game=(()=>{
   win:(title,msg,n,perf,wait)=>finish(true,title,msg,n,perf,wait),fail:(title,msg,wait)=>finish(false,title,msg,0,'',wait)}
  function eventXY(e){
   const r=$('board').getBoundingClientRect()
-  return [clamp((e.clientX-r.left)*432/r.width,0,432),clamp((e.clientY-r.top)*800/r.height,0,800)]
+  return [clamp((e.clientX-r.left)*width/r.width,0,width),clamp((e.clientY-r.top)*height/r.height,0,height)]
  }
  function down(e){
    if(held!==null||e.button!==0||ending||sheet.open)return
    wake();lastClick='mouse';held=e.pointerId
    $('board').setPointerCapture(held)
-   round.down?.(...eventXY(e))
+   round.down?.(...eventXY(e),e)
  }
  function up(e){
    if(held!==e.pointerId)return
    held=null
    if(e.type==='pointerup'&&e.pointerType==='touch')wake()
    if(e.type!=='pointerup'||ending||sheet.open)round.cancel?.()
-   else round.up?.(...eventXY(e))
+   else round.up?.(...eventXY(e),e)
  }
  function move(e){
    if(sheet.open||ending)return
@@ -427,15 +416,45 @@ const Game=(()=>{
      if(samples.length>1)for(const s of samples)round.move?.(...eventXY(s));else round.move?.(...eventXY(e))
    }else if(held===null)round.hover?.(...eventXY(e))
  }
+ // Pixel wheel deltas pan the canvas. Chrome and Firefox send pinches as
+ // Ctrl+wheel, while Safari provides the cumulative gesture scale.
+ function gesture(e){
+  if(!round?.gesture||sheet.open||ending||e.metaKey)return
+  e.preventDefault()
+  if(e.type==='gestureend'){gestureScale=0;return}
+  if(e.type==='gesturestart'){gestureScale=e.scale||1;return}
+  const [x,y]=eventXY(e)
+  if(e.type==='gesturechange'){
+    if(gestureScale&&e.scale>0){
+      round.gesture(x,y,0,0,e.scale/gestureScale)
+      gestureScale=e.scale
+    }
+    return
+  }
+  if(gestureScale)return
+  const k=e.ctrlKey?.01:e.deltaMode?.054:.0025
+  const factor=Math.exp(clamp(-e.deltaY*k,-.6,.6))
+  if(e.ctrlKey||e.deltaMode!==0)round.gesture(x,y,0,0,factor)
+  else{
+    const r=$('board').getBoundingClientRect()
+    round.gesture(x,y,-e.deltaX*width/r.width,-e.deltaY*height/r.height,1,factor)
+  }
+ }
  function onKey(e){
-  if(sheet.open||ending||e.altKey||e.ctrlKey||e.metaKey)return
+  if(ending||e.metaKey)return
+  if(round?.shortcut?.(e,sheet)){
+    e.preventDefault()
+    if(!e.repeat){wake();lastClick='key'}
+    return
+  }
+  if(sheet.open||e.altKey||e.ctrlKey)return
   if(e.target.closest('button,a')&&['Space','Enter'].includes(e.code))return
   lastClick='key';wake();keys.add(e.code)
   if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Space','Enter'].includes(e.code))e.preventDefault()
   if(e.repeat&&!e.code.startsWith('Arrow'))return
   if(e.code==='Escape'||e.code==='KeyP'){e.preventDefault();pause()}
-  else if(e.code==='KeyR')load(level,true)
-  else if(e.code==='KeyH')hint()
+  else if(e.code==='KeyR'&&!cfg.session)load(level,true)
+  else if(e.code==='KeyH'&&!cfg.session)hint()
   else round.key?.(e.code)
  }
  function tick(dt){
@@ -451,7 +470,7 @@ const Game=(()=>{
    }
  }
  function draw(){
-   c.clearRect(0,0,432,800);c.save()
+   c.clearRect(0,0,width,height);c.save()
    round.draw(c,now);c.restore()
    for(let p of fx){
      c.globalAlpha=clamp(p.l*4,0,1)
@@ -473,23 +492,24 @@ const Game=(()=>{
   cfg.migrate?.(storage)
   const board=$('board')
   $('instructions').textContent=cfg.help
-  for(const n of ['levels','pause','restart']){
+  for(const n of cfg.session?['pause']:['levels','pause','restart']){
     $(n).innerHTML=icon(n)
-    $(n).onclick=()=>{if(ending)return;wake();sfx('tap');if(n==='levels')list();else if(n==='pause')pause();else if(round.restart)round.restart();else load(level,!!cfg.journey)}
+    $(n).onclick=()=>{if(ending)return;wake();sfx('tap');if(n==='levels')list();else if(n==='pause')pause();else if(round.restart)round.restart();else load(level)}
   }
   sheet.addEventListener('click',onCommand)
   sheet.addEventListener('cancel',e=>{e.preventDefault();close()})
   window.addEventListener('resize',resize);resize()
   board.onpointerdown=down;board.onpointermove=move;board.onpointerup=board.onpointercancel=board.onlostpointercapture=up
   board.oncontextmenu=e=>e.preventDefault()
+  for(const event of ['wheel','gesturestart','gesturechange','gestureend'])board.addEventListener(event,gesture,{passive:false})
   window.addEventListener('keydown',onKey);window.addEventListener('keyup',e=>keys.delete(e.code))
   window.addEventListener('blur',clearInput)
-  if(cfg.journey)window.addEventListener('pagehide',cfg.journey.flush)
-  document.addEventListener('visibilitychange',()=>{if(document.hidden){cfg.journey?.flush();clearInput();if(round?.active?.()&&!sheet.open&&!ending)pause()}previous=0})
+  window.addEventListener('pagehide',()=>round?.flush?.())
+  document.addEventListener('visibilitychange',()=>{if(document.hidden){round?.flush?.();clearInput();if(round?.active?.()&&!sheet.open&&!ending)pause()}previous=0})
   const requested=Math.trunc(Number(query.get('level'))||0)
   const n=Math.trunc(Number(query.get('endless'))||0)
   const mode=query.get('mode')
-  const resume=mode==='endless'&&cfg.endless?challengeIndex(storage.challenge||1):mode==='campaign'?(cfg.journey?.frontier()??clamp(storage.campaign||0,0,cfg.levels.length-1)):(storage.current??cfg.journey?.frontier()??0)
+  const resume=cfg.session?0:mode==='endless'&&cfg.endless?challengeIndex(storage.challenge||1):mode==='campaign'?clamp(storage.campaign||0,0,cfg.levels.length-1):(storage.current??0)
   load(cfg.builder&&query.get('build')==='1'?-1:cfg.endless&&n>0?challengeIndex(n):requested>0?requested-1:resume)
   if(test){
     window.lab={cfg,api,load,get spec(){return spec},get run(){return round},get end(){return ending},get sheet(){return sheet.className},

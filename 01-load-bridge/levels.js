@@ -69,15 +69,19 @@ const bridgeLevels=(()=>{
  function crossing(title,road,ground,vehicles,tip,mode,works,options={}){
    const span=road.length-1
    const site={title,span,road,ground,vehicles,tip,mode,blocked:[],deckStrength:1,
-     gap:options.gap??1.94,safety:.92}
+     gap:options.gap??1.94,safety:options.safety??.92}
    if(options.design)site.design=options.design
    const deck=x=>Truss.deck(site,x),foot=x=>Truss.floor(site,x)
    site.anchors=[deck(0),deck(span),...ground.map((_,x)=>foot(x)).filter(Boolean)]
-   const order=[[deck(0),deck(span),'deck']],pieces=[Truss.pave(site)]
+   const paving=options.paving||[[span,'deck']]
+   const order=paving.map(([x,m],j)=>[deck(j?paving[j-1][0]:0),deck(x),m])
+   const pieces=order.map(step=>Truss.pieces(site,step))
    for(const [type,a,b,h] of works){
      let step
      if(type==='foot')step=[foot(a),foot(b),'arch',h]
      else if(type==='crown')step=[deck(a),deck(b),'arch',h]
+     else if(type==='tower')step=[deck(a),[a,b],'pier']
+     else if(Array.isArray(a))step=[a,Array.isArray(b)?b:deck(b),type]
      else if(type==='rope'){
        // Snap the stay to the same quantized node as the arch's hanger.
        const [joint]=pieces.flat().find(([p,,m])=>m==='post'&&p[0]===a)
@@ -91,10 +95,10 @@ const bridgeLevels=(()=>{
    site.start=pieces.slice(0,ready).flat()
    site.steps=order.slice(ready)
    site.rise=site.steps.find(s=>s[2]==='arch')?.[3]??1.5
-   const tools=options.tools||['arch','pier','iron']
+   const tools=options.tools||(options.paving?['deck','box','prestress','pier','arch','iron','rope','wood']:['arch','pier','iron'])
    site.tools=[...new Set([...site.steps.map(s=>s[2]),...tools])]
    const top=Math.min(...site.solution.flatMap(([a,b])=>[a[1],b[1]]))
-   site.rows=[Math.max(-4,Math.floor(Math.min(top,Math.min(...road)-1.5))),Math.ceil(Math.max(...ground))]
+   site.rows=options.paving?[-6,4]:[Math.max(-4,Math.floor(Math.min(top,Math.min(...road)-1.5))),Math.ceil(Math.max(...ground))]
    site.scale=Math.min(54,300/span,294/(site.rows[1]-site.rows[0]))
    site.k=site.scale
    site.goal=Math.ceil(Truss.total(site.solution)/5)*5
@@ -265,6 +269,130 @@ const bridgeLevels=(()=>{
      {ready:0,gap:1.65,spare:.035,
        design:['限额设计','把预算分给四孔桥的拱、墩、索和斜撑。传力路径要完整，也要把材料留给最吃力的构件。','保住两颗额外星，再挑战少用一根钢梁或钢索。用同样的车队复测，比较每次节省的造价。']})
  )
+ // A fan is a free-standing mast and independent stays. The mast has no
+ // fixed end at its crown, so it takes the imbalance as the trucks pass.
+ const fan=(x,y,...stations)=>[['tower',x,y],...stations.map(j=>['rope',[x,y],j])]
+ const approach=x=>[
+   ['iron',[x+1,1],x],['wood',[x+1,1],x+1],['iron',[x+1,1],x+2],
+   ['iron',[x+3,1],x+2],['wood',[x+3,1],x+3],['iron',[x+3,1],x+4],
+   ['iron',[x+1,1],[x+3,1]]
+ ]
+ // Each pavement strip ends at the specified station. There are no hidden
+ // supports. The solution is built from the same gestures as the workshop.
+ catalog.push(
+   crossing('河口连续梁',Array(15).fill(0),
+     [2,null,null,null,2,null,null,null,null,2,null,null,null,null,2],
+     [13.1,9.2,11.8,9.2],'用箱梁一笔铺满十四格。两座墩把连续梁分成四、五、五格三跨。',0,
+     [pier(4),pier(9)],
+     {ready:0,gap:1.86,spare:0.12,tools:['box','deck','pier','iron'],
+       paving:[[14,'box']],
+       design:['连续箱梁','相邻箱梁段共用转角。车压在一跨时，墩顶弯矩会影响邻跨。普通路面接缝更易转动。','把中跨中央的一格改回普通路面。在记录里比较两次试车的挠度和失效位置。']}),
+   crossing('晨雾张拉',Array(16).fill(0),
+     [2,null,null,null,null,1.5,null,null,null,null,1.5,null,null,null,null,2],
+     [13.7,8,10.3,12.5],'每五格一跨。墩顶两侧各留一格箱梁，预应力梁铺在跨内。',1,
+     [pier(5),pier(10)],
+     {ready:0,gap:1.74,spare:0.105,tools:['box','prestress','deck','pier','iron'],
+       paving:[[1,'box'],[4,'prestress'],[6,'box'],[9,'prestress'],[11,'box'],[14,'prestress'],[15,'box']],
+       design:['预应力与反弯','游戏用偏心预压产生的反向弯矩来模拟预应力。它能抵消一部分跨中正弯矩，到了墩顶负弯矩区却可能更吃力。','在两座墩上都改铺预应力梁。看看增加造价后，哪一根梁的剪力或弯矩先接近上限。']}),
+   crossing('赤岸岔道',[0,0,0,0,0,-0.0625,-0.125,-0.1875,-0.25,-0.3125,-0.375,-0.4375,-0.5,-0.5,-0.5,-0.5,-0.5],
+     [2,null,null,null,2,null,null,null,1.5,null,null,null,2,null,null,null,2],
+     [12.6,20.5,11.1,19],'两端让小拱托住普通路面。中间八格走连续箱梁，中央墩两侧都加斜撑。',1,
+     [pier(4),pier(8),pier(12),lower(0,4,1.5),lower(12,16,1.5),brace(8,7),brace(8,9)],
+     {ready:0,gap:1.85,spare:0.105,
+       paving:[[4,'deck'],[12,'box'],[16,'deck']],
+       design:['支点附近的剪力','车轮越靠近支点，短距离内传给支座的力可能越大。斜撑能把一部分荷载直接送入岩基。','保留箱梁和立墩，成对拆除中央斜撑。在拉压图查墩顶左右两段的剪力占用。']}),
+   crossing('悬臂合龙',Array(17).fill(0),
+     [2,null,null,null,2,null,null,null,null,null,null,null,2,null,null,null,2],
+     [7.3,5.8,7.3,4.4],'在第 4、12 格立墩，墩脚向两侧各斜撑两格。中央四格合龙段用预应力梁。',3,
+     [pier(4),pier(12),brace(4,2),brace(4,6),brace(12,10),brace(12,14)],
+     {ready:0,gap:1.72,spare:0.095,
+       paving:[[6,'box'],[10,'prestress'],[16,'box']],
+       design:['平衡悬臂','在两墩上向两边伸出梁段，成对的斜撑缩短了中央悬空段。游戏只检验合龙后的受力，不模拟施工阶段。','同一侧先撤一条靠岸的斜撑，再试撤内侧斜撑。比较两种缺撑对合龙段的影响。']}),
+   crossing('孤塔引航',Array(17).fill(0),
+     [2,null,null,null,2,null,null,null,1.5,null,null,null,2,null,null,null,2],
+     [11.8,6.3,10,8.1],'中墩上接四格塔柱。从塔尖向两侧各拉三根斜索，把中央八格的荷载引回塔脚。',0,
+     [pier(4),pier(8),pier(12),...fan(8,-4,5,6,7,9,10,11)],
+     {ready:0,gap:1.76,spare:0.09,
+       paving:[[4,'box'],[12,'deck'],[16,'box']],
+       design:['索塔受压','在路点上竖起的塔柱会弯曲、受压。两侧拉索都向下拉塔顶，水平分力只有在平衡时才互相抵消。','单轮试车时查看左侧重车与右侧轻车同桥的瞬间。塔顶向哪边偏？再换一根更长的索试试。']}),
+   crossing('沿江背索',[0,0,-0.0625,-0.125,-0.1875,-0.25,-0.25,-0.25,-0.25,-0.25,-0.25,-0.25,-0.25,-0.25,-0.25,-0.25,-0.25,-0.25],
+     [2,null,null,null,null,1.5,null,null,null,null,null,null,null,2,null,null,null,2],
+     [4.5,7.7,5.1,5.7],'第 5 格的塔要同时拉住主跨和左岸，另一座墩从第 13 格反撑主跨。',2,
+     [pier(5),pier(13),...fan(5,-4,0,3,7,9,11),brace(13,11),brace(13,15)],
+     {ready:0,gap:1.71,spare:0.085,
+       paving:[[7,'box'],[11,'prestress'],[17,'box']],
+       design:['边跨背索','不对称主跨的拉索会把塔顶拉向河心。通往岸上固定点的背索能在塔顶向外偏移时分担水平力。','保留全部主跨索，只拆从塔尖直达左岸的一根。观察塔柱弯曲和主跨最大挠度。']}),
+   crossing('镜湖并塔',Array(19).fill(0),
+     [2,null,null,null,null,1.5,null,null,null,null,null,null,null,1.5,null,null,null,null,2],
+     [8.9,6.5,8.1,9.8,5.7],'两座墩各接四格塔柱。每个塔顶向岸边和中央伸索，中央两根长索共拉第 9 格。',2,
+     [pier(5),pier(13),...fan(5,-4,1,3,7,9),...fan(13,-4,9,11,15,17)],
+     {ready:0,gap:1.66,spare:0.08,
+       paving:[[18,'box']],
+       design:['双塔扇形索','多根索共用一个塔顶，分散锚在桥面不同位置。塔柱自己也要承受拉索传来的压力和不平衡弯矩。','比较两塔都牵住正中路点与只有左塔牵住时的峰值。下拉选择两次试车，看哪一侧先受限。']}),
+   crossing('拱索接力',[0,0,0,0,0,0.0625,0.125,0.1875,0.25,0.25,0.25,0.1875,0.125,0.0625,0,0,0,0,0],
+     [2.5,null,null,null,2.5,null,null,null,null,2,null,null,null,null,2.5,null,null,null,2.5],
+     [8.8,13.2,9.9,12.1,6.6],'两侧四格从岩基起拱。中塔伸到上方第 4 行，塔顶两侧各牵两索。',0,
+     [pier(4),pier(9),pier(14),lower(0,4,1.5),lower(14,18,1.5),...fan(9,-4,5,7,11,13)],
+     {ready:0,gap:1.75,spare:0.075,
+       paving:[[4,'deck'],[5,'box'],[8,'prestress'],[10,'box'],[13,'prestress'],[14,'box'],[18,'deck']],
+       design:['拱索分工','边跨的拱肋从下面受压，中央塔索从上面受拉。两种路径在交界墩汇合，桥面材料的改变也会影响它们分担的荷载。','保留边拱，比较中央段全用箱梁和混铺预应力梁。看最吃力的位置是否换到了墩上。']}),
+   crossing('系弦双月',Array(19).fill(0),
+     [2,null,null,2,null,null,2,null,null,null,null,null,2,null,null,2,null,null,2],
+     [16.9,9.6,15.7,12,14.4],'主跨在第 6 至 12 格之间。用箱梁把上拱两脚连成整体，再从拱顶向左右补两道斜吊索。',3,
+     [pier(3),pier(6),pier(12),pier(15),lower(0,3,1.5),lower(15,18,1.5),upper(6,12,2.5),stay(9,7),stay(9,11)],
+     {ready:0,gap:1.69,spare:0.07,
+       paving:[[3,'deck'],[15,'box'],[18,'deck']],
+       design:['系杆拱与水平推力','拱脚向外推时，连接两脚的桥面可以像系杆一样承担拉力。和拱脚直接落在岩基的边拱比较，水平力的去向不同。','在峰值拉压图找主跨箱梁，比较跨中和拱脚处的受拉与弯曲占用。']}),
+   crossing('双悬挑台',Array(21).fill(0),
+     [2,null,null,null,null,2.5,null,null,null,null,2,null,null,null,null,2.5,null,null,null,null,2],
+     [7.9,11,5.5,10.2,8.7],'两座外墩各撑出两格，中墩只撑一格。把较长的预应力梁段留给两侧。',1,
+     [pier(5),pier(10),pier(15),brace(5,3),brace(5,7),brace(10,9),brace(10,11),brace(15,13),brace(15,17)],
+     {ready:0,gap:1.64,spare:0.065,
+       paving:[[3,'prestress'],[7,'box'],[9,'prestress'],[11,'box'],[13,'prestress'],[17,'box'],[20,'prestress']],
+       design:['支座负弯矩','桥面在跨中下弯，在中间支点附近可能反向弯曲。让箱梁越过墩顶，把抵消正弯矩的预应力梁留在跨内。','把中墩上方两格也改为预应力梁。查中墩两侧的弯矩占用，再看变化能否抵消新增的造价。']}),
+   crossing('桁架过港',Array(21).fill(0),
+     [2,null,null,null,2,null,null,null,null,null,1.5,null,null,null,null,null,2,null,null,null,2],
+     [7.2,9.9,8.1,10.8,6.3],'边跨用两格一组的下弦桁架。中间十二格立塔牵索，左右各设三根，尽量对称。',0,
+     [pier(4),pier(10),pier(16),...approach(0),...approach(16),...fan(10,-4,5,7,9,11,13,15)],
+     {ready:0,gap:1.65,spare:0.065,
+       paving:[[4,'deck'],[16,'box'],[20,'deck']],
+       design:['轻型桁架引桥','引桥用钢斜杆、木竖杆和下弦构成三角形，把车轮压力引到两端。主跨则要考虑柔索与连续梁各自产生的变形。','把一侧钢下弦换成木梁，比较同一批车到来时木梁的受力和试车造价。']}),
+   crossing('海峡转运',[0,0,-0.0625,-0.125,-0.1875,-0.25,-0.3125,-0.375,-0.4375,-0.5,-0.5,-0.5,-0.5,-0.5,-0.5,-0.5,-0.5,-0.5,-0.5,-0.5,-0.5],
+     [2,null,null,null,1.5,null,null,null,null,null,null,null,1.5,null,null,null,2,null,null,null,2],
+     [5.2,7.5,4.6,5.8,6.9],'东侧两孔一上一下。西侧塔尖向左岸拉背索，向八格主跨伸出三道索。',2,
+     [pier(4),pier(12),pier(16),...fan(4,-4,0,2,6,8,10),brace(12,10),upper(12,16,1.5),lower(16,20,1.5)],
+     {ready:0,gap:1.7,spare:0.06,
+       paving:[[6,'box'],[10,'prestress'],[12,'box'],[20,'deck']],
+       design:['多跨受力重分配','同一座墩既接上拱，又支承连续梁。单独改变一侧刚度时，另一侧的受力也可能随之改变。','将东侧上拱提高一档。保留西侧不变，检查连接两种桥型的那座墩。']}),
+   crossing('碎冰航道',Array(23).fill(0),
+     [2,null,null,null,2,null,null,null,null,2,null,null,null,2,null,null,null,null,2,null,null,null,2],
+     [13.3,9.5,8.6,12.4,7.6],'两个主塔分别在第 9、13 格。中央只留四格，由两塔交叠牵索。两端引桥用岩基拱。',2,
+     [pier(4),pier(9),pier(13),pier(18),lower(0,4,1.5),lower(18,22,1.5),...fan(9,-3,5,7,10,11),...fan(13,-3,11,12,15,17)],
+     {ready:0,gap:1.64,spare:0.055,
+       paving:[[4,'deck'],[9,'box'],[13,'deck'],[18,'box'],[22,'deck']],
+       design:['短跨交叠索','本关短跨用两根索共托中点。左右侧跨更长，索的竖向分力和塔顶的水平分力需要一起考虑。','去掉短跨的一根中索，观察另一座塔的弯曲和受压利用率。']}),
+   crossing('风暴栈桥',Array(23).fill(0),
+     [2,null,null,2,null,null,null,1.5,null,null,null,null,null,null,null,1.5,null,null,null,2,null,null,2],
+     [5.3,9,11.3,6.8,8.3],'八格主跨两头各竖一座塔。塔脚外侧是短悬臂，最外两孔从路面架上拱。',1,
+     [pier(3),pier(7),pier(15),pier(19),upper(0,3,1.5),upper(19,22,1.5),brace(7,5),brace(15,17),...fan(7,-4,3,5,9,11),...fan(15,-4,11,13,17,19)],
+     {ready:0,gap:1.63,spare:0.05,
+       paving:[[3,'deck'],[9,'box'],[13,'prestress'],[19,'box'],[22,'deck']],
+       design:['密集重车偏载','重车居中、轻车在前，车队经过不同支点时各跨承受的荷载不停变化。对称的桥形也会出现不对称受力。','用拉开车距的对照实验，比较同一批车在两种间距下能同时压住几个桥跨。']}),
+   crossing('六孔连港',Array(25).fill(0),
+     [2,null,null,null,2,null,null,null,2,null,null,null,1.5,null,null,null,2,null,null,null,2,null,null,null,2],
+     [10.6,7.1,13.3,8.8,12.4],'两侧短跨交替用桁架和下拱。中间两孔共用一座塔，塔两侧各牵三索。',0,
+     [pier(4),pier(8),pier(12),pier(16),pier(20),...approach(0),lower(4,8,1.5),...fan(12,-4,9,10,11,13,14,15),lower(16,20,1.5),...approach(20)],
+     {ready:0,gap:1.65,spare:0.045,
+       paving:[[8,'deck'],[9,'box'],[11,'prestress'],[13,'box'],[15,'prestress'],[16,'box'],[24,'deck']],
+       design:['六孔联跨','多孔桥的危险位置随车流而变。两端的桁架、岩基拱和中央塔梁体系分担荷载的方式各不相同。','将外侧两个小桁架的下弦换成木梁。大部分车在中央时，边跨是否仍会先失效？']}),
+   crossing('跨海总工程',[0,0,0,0,0,-0.0625,-0.125,-0.1875,-0.25,-0.3125,-0.375,-0.4375,-0.5,-0.5,-0.5,-0.5,-0.5,-0.4375,-0.375,-0.3125,-0.25,-0.25,-0.25,-0.25,-0.25],
+     [2,null,null,null,2,null,null,null,1.5,null,null,null,null,null,null,null,1.5,null,null,null,2,null,null,null,2],
+     [7.3,9.5,5.8,10.2,8],'西岸桁架，东岸石拱。第 8、16 格两座高塔夹住主航道，中央四格用预应力梁。',3,
+     [pier(4),pier(8),pier(16),pier(20),...approach(0),lower(20,24,1.5),...fan(8,-5,4,6,9,10,12),...fan(16,-5,12,14,15,18,20),brace(8,6),brace(16,18)],
+     {ready:0,gap:1.62,spare:0.03,safety:.91,
+       paving:[[4,'deck'],[10,'box'],[14,'prestress'],[20,'box'],[24,'deck']],
+       design:['八种材料协同','桁架、岩基拱和双塔要与三种桥面接续。主梁的弯矩、支座剪力、索塔的压弯与斜索拉力都可能控制验收。','先找全桥利用率最高的构件，再找最轻松的一组。一次只改一处，保住安全星的同时压低总价。']})
+ )
  // Heaviest truck in the first continuous stream, in tonnes. These values
  // were tested with the complete queue, including the vehicles already on
  // the approach as the quota truck leaves. Keep single-run masses separate.
@@ -277,7 +405,11 @@ const bridgeLevels=(()=>{
    7,7,10.5,15.2,12.5,        // 24–28
    11.5,13,17.4,12.5,8,       // 29–33
    15.8,5.3,23.1,13.9,          // 34–37
-   21.2,13.5,19.2             // 38–40
+   21.2,13.5,19.2,            // 38–40
+   12.7,13.5,21.2,7.3,         // 41–44
+   12.3,8,9.8,12.9,             // 45–48
+   16.9,11,10.8,7.8,             // 49–52
+   12.8,11.2,13.3,9.9             // 53–56
  ]
  catalog.forEach((l,i)=>{l.flowScale=peakTonnes[i]/Math.max(...l.vehicles)})
  // Smooth the ends of the approach before rounding to eighths. Rejecting

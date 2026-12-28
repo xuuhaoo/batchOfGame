@@ -1,325 +1,833 @@
 'use strict'
-
-// The four approach lanes use distance from the central hearth. All mutable
-// combat state belongs to the current wave so it survives a save mid-siege.
+// The two forces share units, movement, damage, vision, garrisons and production.
+// AI commands issue the same work/queue/attack orders as the player.
 const FrostDefense=(()=>{
-  const {clamp,rng,layer,rect,path,line,dot,oval,grad,rad,star,tau}=Art
-  const {text:txt}=FrostView
-  const lanes=[
-    {side:'west',dx:-1,dy:0,entry:210,wall:62},
-    {side:'east',dx:1,dy:0,entry:210,wall:62},
-    {side:'north',dx:0,dy:-1,entry:228,wall:50},
-    {side:'south',dx:0,dy:1,entry:234,wall:50}
-  ]
-  function start(s){
-    const wave=s.daily.waves,tier=Math.min(9,Math.floor(s.level/2)+wave)
-    const n=5+Math.floor(tier/2),random=rng(131+s.level*317+wave*5011)
-    const enemies=[]
-    let lane=Math.floor(random()*4)
-    for(let i=0;i<n;i++){
-      // Alternate pressure on a single approach with attacks from both sides.
-      if(i&&i%4!==2)lane=(lane+1+Math.floor(random()*3))%4
-      const {entry:d,dx,dy}=lanes[lane]
-      const kind=i===n-1||tier>=3&&i%5===3?'brute':i%3===1?'runner':'raider'
-      const hp=(kind==='brute'?6:kind==='runner'?2:3)+tier*.72
-      enemies.push({lane,kind,at:i*14/(n-1),d,x:216+d*dx,y:403+d*dy,hp,max:hp,
-        speed:(kind==='brute'?25:kind==='runner'?36:29)+tier*.85,
-        stagger:0,ice:0,flash:0,swing:0,loot:random()})
-    }
-    s.raid={age:0,left:n,breaches:0,enemies,guards:[],fx:[],cooldown:{arrow:0,frost:0,cannon:0},traps:[0,0,0,0]}
+  const {clamp}=Art
+  // name, age, food/wood/gold/stone, seconds, population, hp, speed (tiles/s),
+  // reach, damage, cooldown, armour, atlas, role and field guide entry.
+  const units={
+    explorer:['探险家',1,[],0,0,182,3.04,1.58,18,1.38,3,'h12','rider','揭开 12 格视野，接近遗物即可获取物资。负伤后回王城休整 60 秒。'],
+    villager:['村民',1,[45],7,1,46,1.92,1,5,1.5,0,'a0','civil','采集、建造和修复。警钟响起时进驻最近的安全建筑。'],
+    trader:['商队',2,[0,50,25],11,1,82,2.28,0,0,0,1,'a2','civil','往返市场和远方据点。没有据点时在船坞或主城与市场之间行商。'],
+    boat:['渔船',1,[0,55],9,1,95,2.5,0,0,0,0,'a15','civil','沿河寻找鱼群、返航卸货。织网坊增加每趟载量。'],
+    spear:['长矛兵',1,[42,14],7,1,80,1.82,1.48,12,1.39,1,'a5','foot','对骑兵额外造成 23 伤害。列队迎击骑兵，保护远程与攻城器。'],
+    sword:['剑士',1,[50,0,15],8,1,100,1.86,1.08,16,1.24,3,'a4','foot','额外伤害 · 步兵 5、攻城器 28、建筑 7。适合反冲车。'],
+    banner:['旗手',2,[68,0,42],12,1,118,1.88,1.2,12,1.56,4,'a11','foot','周围 4 格友军造成的伤害提高 20%。同类增益不叠加。'],
+    archer:['弓手',2,[28,33],8,1,52,1.87,5,12,1.34,0,'a6','bow','对步兵和村民额外造成 6 伤害。可越墙射击，避开重骑兵。'],
+    crossbow:['重弩兵',3,[42,18,30],10,1,70,1.66,5.7,23,1.72,1,'a7','bow','忽略 6 点护甲，对骑兵多造成 8 点伤害。贴身时容易被压制。'],
+    scout:['斥候骑兵',1,[60],9,1,76,3.52,1.12,12,1.21,1,'h0','rider','视野 10 格。绕过桥头，袭击村民、商队和弓手。'],
+    knight:['重骑兵',3,[85,0,50],13,2,158,2.98,1.14,22,1.42,5,'h4','rider','对射手多 12 伤害，攻城器多 22。助跑 3 格后第一击追加冲撞。'],
+    horsebow:['骑射手',2,[50,34,32],12,2,82,3.18,4.8,15,1.44,1,'h8','rider','游射短兵，敌人贴近时自动后撤。切换坚守可钉住阵位。'],
+    lancer:['枪骑兵',3,[92,0,65],14,2,125,3.28,1.72,20,1.48,3,'h12','rider','冲锋 3 格后撞击追加 45 伤害，短暂迟滞目标。正面冲击长矛会吃反击。'],
+    musketeer:['火枪手',4,[55,0,48],13,1,75,1.57,6.1,41,2.64,2,'r9','gun','齐射穿甲，命中重装目标额外造成 13 点伤害。射后装填，需前排掩护。'],
+    gunner:['重炮手',4,[55,65,80],16,2,98,1.34,7.8,62,3.48,2,'r13','gun','两人炮组。站定 1.2 秒架炮，溅射半径 2 格。无法瞄准 2 格以内敌人。'],
+    galley:['轻型快船',2,[0,75,20],12,2,128,3.66,4.5,14,.93,2,'f0','naval','高速射击，克制渔船和重炮舰，适合巡河与追击。附近船坞可维修。'],
+    ballista:['弩炮战船',2,[0,115,50],16,3,198,2.38,6.1,32,1.86,5,'f1','naval','加固舷侧。穿甲重弩对轻型快船追加 22 伤害，适合沿河护航。'],
+    warship:['重炮舰',4,[0,185,126],23,4,255,1.72,8.7,72,3.92,6,'f2','naval','远程岸轰，建筑伤害额外提高 86。最小射程 3 格，注意快船贴身。'],
+    transport:['运兵船',2,[0,95,15],14,2,170,2.64,0,0,0,3,'f3','naval','从靠岸点登船，可载 6 人横渡冬河。部署至对岸偷袭，不依赖桥梁。'],
+    healer:['医师',3,[20,0,55],11,1,64,1.85,4.2,0,1,0,'a10','support','治疗 4.2 格内受伤的战友，每秒恢复 12 生命。不能维修器械。'],
+    ram:['冲车',3,[0,105,40],15,2,242,1.22,1.1,17,2.17,5,'a12','siege','对建筑额外造成 98 伤害，抵御箭矢。必须派兵护送。'],
+    onager:['投石机',3,[0,130,68],18,3,132,1.22,7.4,52,3.58,2,'a13','siege','抛射岩弹。溅射半径 1.8 格，对密集步兵有效。最短射程 2 格。'],
+    cannon:['野战炮',4,[0,120,115],21,3,155,1.12,9.2,78,3.9,3,'a14','siege','超远射程，对建筑额外造成 110 伤害。最短射程 2.5 格。']
   }
-  function strike(r,u,power,kind,x=u.x,y=u.y){
-    u.hp=Math.max(0,u.hp-power)
-    u.flash=.16
-    r.fx.push({kind,x,y,ex:u.x,ey:u.y,t:0})
-    if(!u.hp){
-      r.left--
-      r.fx.push({kind:'snow',x:u.x,y:u.y,t:0})
-    }
+  for(const [type,d] of Object.entries(units)){
+    const [name,age,price,time,pop,hp,speed,reach,damage,cool,armor,art,role,detail]=d
+    units[type]={type,name,age,price,time,pop,hp,speed,reach,damage,cool,armor,art,role,detail}
   }
-  function hit(s,x,y){
-    const r=s.raid
-    if(!r)return false
-    let target,nearest=27
-    for(const u of r.enemies)if(u.hp>0&&u.at<=r.age){
-      const d=Math.hypot(u.x-x,u.y-y)
-      if(d<nearest){nearest=d;target=u}
-    }
-    if(!target)return false
-    strike(r,target,s.daily.fedUntil>s.elapsed?3:2,'hit')
-    return true
-  }
-  function step(s,dt,plots){
-    const r=s.raid,{town}=s
-    r.age+=dt
-    r.fx=r.fx.filter(f=>(f.t+=dt)<.58)
-    if(!r.left)return !r.fx.length
-    if(r.age>=23||r.breaches>=3){
-      for(const u of r.enemies)if(u.hp&&u.at<=r.age)r.fx.push({kind:'snow',x:u.x,y:u.y,t:0})
-      r.left=0;r.enemies.length=0
-      return false
-    }
-    const active=r.enemies.filter(u=>u.hp>0&&u.at<=r.age).sort((a,b)=>a.d-b.d)
-    const bonus=1+.25*town.forge
-    for(let j=0;j<4;j++)r.traps[j]=Math.max(0,r.traps[j]-dt)
-    for(const u of active){
-      const {side,dx,dy,wall}=lanes[u.lane]
-      u.ice=Math.max(0,u.ice-dt);u.flash=Math.max(0,u.flash-dt)
-      u.swing=Math.max(0,u.swing-dt);u.stagger=Math.max(0,u.stagger-dt)
-      if(u.stagger>0)continue
-      const next=u.d-u.speed*dt*(u.ice?.42:1)
-      if(town.trap&&r.traps[u.lane]<=0&&u.d>=120&&next<120){
-        r.traps[u.lane]=5-town.trap
-        u.stagger=.55+town.trap*.45
-        strike(r,u,1+town.trap,'trap')
-        continue
+  const soldier=u=>!!units[u?.type]&&units[u.type].role!=='civil'
+  const ship=t=>t==='boat'||units[t]?.role==='naval'
+  const formations=['横阵','雁行','疏阵','纵队']
+  const stances=['警戒','进攻','坚守','停火']
+  const priorities=['最近','攻城器','残血','骑兵']
+  const bridges=['西林桥','银溪桥','王城桥','石湾桥','东港桥']
+  function create(g){
+    const {dist,range,difficulties}=FrostMap
+    const {s,map,spec,town}=g
+    const f=side=>s.factions[side]
+    const alive=t=>t?.hp>0&&!t.inside
+    const military=(side)=>s.units.filter(u=>alive(u)&&u.side===side&&!u.boat&&soldier(u))
+    const vision=[new Uint8Array(map.w*map.h),new Uint8Array(map.w*map.h)]
+    if(!s.explored)s.explored=Array(map.w*map.h).fill(0)
+    const seen=a=>!!s.explored[map.index(a.x,a.y)]
+    const visible=(a,side=0)=>a.side===side||!!vision[side][map.index(a.x,a.y)]
+    const sight=(a,r,side)=>{
+      const row=vision[side],rr=r*r
+      for(let y=Math.max(0,Math.floor(a.y-r));y<=Math.min(map.h-1,a.y+r);y++){
+        const dx=Math.sqrt(Math.max(0,rr-(y-a.y)**2))
+        const x0=Math.max(0,Math.ceil(a.x-dx)),x1=Math.min(map.w-1,Math.floor(a.x+dx))
+        if(x1>=x0)row.fill(1,y*map.w+x0,y*map.w+x1+1)
       }
-      // Built south gates occupy the breach in that wall. With an open
-      // or destroyed gate the defenders must intercept the rush themselves.
-      const gate=side==='south'&&s.gate>0
-      const hp=gate?(s.gateOpen?0:s.gateHp):s.wallHp[side]
-      if(u.d>=wall&&next<=wall+14&&hp>0){
-        if(u.swing<=0){
-          u.swing=u.kind==='brute'?1.15:.9
-          const damage=Math.round((u.kind==='brute'?26:14)*(1-.2*town.wall))
-          const left=Math.max(0,hp-damage)
-          if(gate)s.gateHp=left
-          else s.wallHp[side]=left
-          r.fx.push({kind:'smash',x:216+dx*wall,y:403+dy*wall,t:0,text:left?'-'+(hp-left):'破！'})
+    }
+    function reveal(){
+      vision[0].fill(0);vision[1].fill(0)
+      for(const b of s.buildings)if(alive(b)){
+        const r=b.built?({center:10,castle:10,watch:11,bastion:9,tower:8,keep:9,cannonTower:10,wall:3,trap:2,dock:7})[b.type]||5:3
+        sight(b,r,b.side)
+      }
+      for(const u of s.units)if(alive(u))sight(u,u.type==='explorer'?12:u.type==='scout'?(f(u.side).nation===2?12:10):u.type==='cannon'?11:u.type==='onager'?9:soldier(u)?7:4.5,u.side)
+      for(const p of s.posts)if(p.owner!==-1)sight(p,8,p.owner)
+      for(let i=0;i<s.explored.length;i++)if(vision[0][i])s.explored[i]=1
+    }
+    function spawn(side,type,p){
+      const d=units[type],e=f(side),boat=ship(type)
+      let pt
+      if(boat)pt={x:p.x,y:map.river(p.x)+(side?-.75:.75)}
+      else{
+        const base=Math.round(p.size/2||0)
+        let min=Infinity
+        for(let j=-base-2;j<=base+2;j++)for(let i=-base-2;i<=base+2;i++){
+          const x=Math.round(p.x)+i,y=Math.round(p.y)+j
+          if(!map.free(x,y,side))continue
+          let rank=dist(p,{x,y})+(side?-j:j)*.16
+          for(const v of s.units)if(!v.inside&&v.hp>0&&Math.abs(v.x-x)<.8&&Math.abs(v.y-y)<.8)rank+=3
+          if(rank<min){pt={x,y};min=rank}
         }
-        continue
+        pt=pt||map.nearest(p,side,12)||map.home[side]
       }
-      u.d=next
-      const sway=Math.sin((u.d+u.at*17)*.043)*(dx?7:2)
-      u.x=216+dx*u.d+dy*sway;u.y=403+dy*u.d+dx*sway
-      if(next<=21){
-        u.hp=0;r.left--;r.breaches++;s.daily.breaches++
-        s.heat=Math.max(0,s.heat-3)
-        const built=plots.filter(p=>town[p.id]>0)
-        const steal=s.stock.fish>0&&(!built.length||u.loot<.32)
-        if(steal)s.stock.fish--
-        else if(built.length)s.damage(built[Math.floor(u.loot*built.length)].id)
-        r.fx.push({kind:'smash',x:216,y:393,t:0,text:steal?'炉温 -3 · 鱼 -1':'炉温 -3'})
-        if(r.breaches>=3)break
-      }
+      const max=Math.round(d.hp*(e.nation===2&&d.role==='rider'?1.2:1))
+      const u={id:s.next++,type,side,x:pt.x,y:pt.y,max,hp:max,speed:d.speed,boat,face:side?-1:1,stance:0,
+        target:0,focus:0,job:type==='trader'?'trade':type==='boat'?'gather':null,load:0,inside:0,alert:false,todo:[],work:0,
+        cool:0,flash:0,shot:0,rest:0,slow:0,look:0,charge:0,braced:0,home:{x:pt.x,y:pt.y},walking:false}
+      s.units.push(u)
+      return u
     }
-    // Each building reads its effective level on every shot. Repair, upgrades,
-    // lost buildings and active meals therefore take effect during combat.
-    for(const plot of plots){
-      const {id,x,y}=plot,lv=town[id]
-      if(!lv||!Object.hasOwn(r.cooldown,id)||(r.cooldown[id]-=dt)>0)continue
-      const reach=(id==='arrow'?189:id==='frost'?141:161)+36*town.watch
-      const target=active.find(u=>u.hp&&Math.hypot(u.x-x,u.y-y)<=reach)
-      if(!target)continue
-      if(id==='frost'){
-        target.ice=1.8+lv*.8
-        strike(r,target,.65*lv,id,x,y-16)
-        r.cooldown[id]=1.5-.2*lv
-      }else if(id==='cannon'){
-        strike(r,target,(2.6+lv)*bonus,id,x,y-16)
-        for(const u of active)if(u.hp&&u!==target&&Math.hypot(u.x-target.x,u.y-target.y)<=52)
-          strike(r,u,(1.6+lv)*bonus,'hit')
-        r.cooldown[id]=2.65-lv*.35
-      }else{
-        strike(r,target,(1+.65*lv)*bonus,id,x,y-16)
-        r.cooldown[id]=1.08-lv*.19
+    function release(u,resume=true){
+      if(u.inside){
+        const b=g.get(u.inside),p=map.nearest(b||u,u.side)
+        if(p){u.x=p.x;u.y=p.y}
+        u.inside=0
       }
+      const prev=u.previous
+      u.alert=false;u.previous=null
+      if(resume&&prev&&(!prev.target||g.get(prev.target))){
+        town.task(u,prev.job,g.get(prev.target),prev.todo)
+        u.goal=prev.goal;u.returning=prev.returning
+      }else town.task(u,null)
     }
-    const count=town.barracks
-    while(r.guards.length<count)r.guards.push({x:62,y:486,cool:0})
-    r.guards.length=count
-    for(const [i,g] of r.guards.entries()){
-      const u=active.find(e=>e.hp&&e.d<109)
-      const x=u?u.x:216+(i?35:-35),y=u?u.y:426
-      const distance=Math.hypot(x-g.x,y-g.y)
-      g.cool-=dt
-      if(distance>(u?17:1)){
-        const step=Math.min(1,dt*120/distance)
-        g.x+=(x-g.x)*step;g.y+=(y-g.y)*step
-      }else if(u&&g.cool<=0){
-        g.cool=.76
-        strike(r,u,(s.daily.fedUntil>s.elapsed?2.8:1.9)*bonus,'slash',g.x,g.y)
-      }
-    }
-    return false
-  }
-
-  // 路口和塔位共用城心坐标。静态的积雪与路面按需绘制一次。
-  let field
-  function ground(c,s,t){
-    if(!field)field=layer(g=>{
-      const rnd=rng(2026)
-      rect(g,0,0,432,800,0,grad(g,0,800,'#718696','#b7c6ce','#e0e4e2','#c5ced1','#677781'))
-      for(let i=0;i<1600;i++){
-        const x=rnd()*432,y=rnd()*800,r=4+rnd()*25
-        g.fillStyle=rad(g,x,y,r,i%3?'#f8f9ee4d':'#47526030','#cfd6dc00')
-        g.fillRect(x-r,y-r,r*2,r*2)
-      }
-      for(const [w,color] of [[40,'#ebeee9'],[35,'#6a6055'],[32,'#9d8b73'],[21,'#ae9a80']]){
-        line(g,0,403,432,403,color,w)
-        line(g,216,122,216,677,color,w)
-      }
-      for(const d of [-1,1])for(const pos of [6,9,15]){
-        line(g,0,403+d*pos,432,403+d*pos,'#3f382d33',1.5)
-        line(g,216+d*pos,120,216+d*pos,675,'#3f382d33',1.5)
-      }
-      for(let i=0;i<1250;i++){
-        const x=rnd()*432,y=151+rnd()*495
-        oval(g,x,403+rnd()*33-16,1+rnd()*2,1,rnd()<.4?'#654f354d':'#fff1d63c')
-        oval(g,216+rnd()*33-16,y,1,1+rnd()*2,rnd()<.4?'#654f354d':'#fff1d63c')
-        oval(g,x,y,1+rnd()*2,.6+rnd(),rnd()<.6?'#f2f4f559':'#5864682d')
-      }
-      FrostView.waterway(g,-5,437,266,[216],15,791)
-      rect(g,148,349,136,110,0,'#66544370','#716048',2)
-      rect(g,154,354,124,98,0,'#9d886c')
-      for(let i=0;i<10;i++)for(let j=0;j<11;j++){
-        rect(g,155+11*j,355+9.6*i,10,8.8,1,rnd()>.51?'#8a7966':'#b5a18a')
-      }
-      dot(g,216,403,58,rad(g,216,403,58,'#ffc27691','#ca7b2500'))
-    })
-    c.drawImage(field,0,0,432,800)
-    for(const d of [-1,1]){
-      for(const y of [174,232,346,382,473,540,629,670]){
-        FrostView.stamp(c,'camp',y%3?4:5,216+d*218,y,77,82)
-      }
-      for(const x of [110,323])FrostView.stamp(c,'camp',5,x,d<0?136:679,93,82)
-    }
-    // Stockade, dressed stone and reinforced battlements use distinct profiles.
-    for(const {side,dx,dy} of lanes){
-      const lv=s.walls[side],hp=s.wallHp[side],gate=side==='south'&&s.gate
-      c.save();c.translate(216+dx*62,403+dy*50)
-      if(dx)c.rotate(Math.PI/2)
-      const end=dx?51:65
-      if(!lv||!hp){
-        c.setLineDash([5,4]);line(c,-end,0,end,0,lv?'#863526':'#f5e3b9',2.6);c.setLineDash([])
-        if(!gate){
-          FrostView.frame(c,0,0,18,18,lv?'#7a2719':'#2c302f','#cea569')
-          txt(c,lv?'!':'+',0,-1,16)
+    function shelter(list,b){
+      const used=t=>s.units.filter(u=>u.hp>0&&(u.inside===t.id||u.alert&&!u.inside&&u.target===t.id)).length
+      const targets=b?[b]:town.all(0).filter(t=>FrostTown.slots(t.type))
+      let n=0
+      for(const u of list){
+        if(u.inside||u.alert||u.hp<=0||u.boat||u.side!==0||units[u.type].role==='siege')continue
+        let chosen=null,dd=Infinity
+        for(const t of targets){
+          const d=range(u,t)
+          if(t.side!==u.side||t.hp<=0||!t.built||d>=dd||used(t)>=FrostTown.slots(t.type))continue
+          chosen=t;dd=d
         }
+        if(!chosen)continue
+        u.previous={job:u.job,target:u.target,goal:u.goal,todo:u.todo,returning:u.returning}
+        town.task(u,'shelter',chosen);u.alert=true;n++
+      }
+      return n
+    }
+    function bell(){
+      if(s.alarm){
+        for(const u of s.units)if(!u.side&&u.alarm){release(u);u.alarm=false}
+        s.alarm=false;g.event('解除警戒 · 村民复工',map.home[0])
       }else{
-        for(const [a,b] of gate?[[-end,-19],[19,end]]:[[-end,end]]){
-          rect(c,a,-4,b-a,14,0,'#241c15c7')
-          if(lv===1){
-            for(let x=a+1;x<b-2;x+=5){
-              const top=-7-(x%3)
-              path(c,[x,5,x,top,x+2,top-4,x+4,top,x+4,5],'#836347','#3c271a',.8)
-              line(c,x+1.3,top,x+1.3,2,'#c7996d',.9)
-            }
-            for(const h of [-4,2])line(c,a,h,b,h,'#472f20',1.7)
-          }else{
-            rect(c,a,-8,b-a,15,0,lv===3?'#494843':'#726860','#352d22',1.3)
-            for(let row=0;row<3;row++)for(let x=a+(row%2)*4;x<b-3;x+=9){
-              rect(c,x,-7+row*4,Math.min(8,b-x),3,0,(row+x)%2?'#9a9180':'#b1a797')
-            }
-            line(c,a,-7,b,-7,'#f2f1e8',2)
-            for(let x=a+1;x<b-5;x+=11){
-              rect(c,x,-11,6,7,0,lv===3?'#594f3e':'#867f71','#4f473b',1)
-              rect(c,x,-11,6,2,0,'#f3f0e7')
-            }
-            if(lv===3)for(const x of [a,b-10]){
-              rect(c,x,-15,10,21,1,'#746a58','#43382b',1.4)
-              rect(c,x-1,-15,12,4,0,'#d6cfbd')
-              rect(c,x+4,-5,2,7,0,'#211e1c')
+        const workers=s.units.filter(u=>!u.side&&u.type==='villager'&&!u.alert&&!u.inside&&u.hp>0)
+        const n=shelter(workers)
+        for(const u of workers)if(u.alert)u.alarm=true
+        if(n){s.alarm=true;g.event('敲响警钟 · '+n+' 名村民避难'+(n<workers.length?'，另有 '+(workers.length-n)+' 人未安置':''),map.home[0],true)}
+        else g.message('没有空余驻防位或待命村民')
+      }
+    }
+    function order(list,p,job='move',formation=s.formation,append=false){
+      if(!p||!list.length)return
+      const squad=list.filter(u=>u.hp>0&&u.type!=='trader'&&!u.inside)
+      const rank={rider:0,foot:1,bow:2,gun:2,naval:2,support:3,siege:4,civil:5}
+      squad.sort((a,b)=>rank[units[a.type].role]-rank[units[b.type].role]||a.id-b.id)
+      const n=squad.length,cols=formation===3?Math.min(2,n):Math.ceil(Math.sqrt(n*1.65))
+      const ax=squad.reduce((k,u)=>k+u.x/n,0),ay=squad.reduce((k,u)=>k+u.y/n,0)
+      const angle=Math.atan2(p.y-ay,p.x-ax),co=Math.cos(angle),si=Math.sin(angle)
+      for(let i=0;i<n;i++){
+        const u=squad[i]
+        if(append&&u.job&&job!=='stop'){
+          u.commands=u.commands||[]
+          if(u.commands.length<32)u.commands.push({x:p.x,y:p.y,id:p.id||0,job,formation})
+          continue
+        }
+        u.commands=[]
+        if(u.alert){release(u,false);u.alarm=false}
+        if(u.type==='boat'&&job!=='move')continue
+        const old={x:u.x,y:u.y}
+        town.task(u,job,job==='attack'||job==='guard'?p:null)
+        if(job==='stop'){town.task(u,null);u.home=old;continue}
+        u.look=0;u.focus=0;u.routeGoal=null;u.route=null
+        if(job==='attack'||job==='guard'){
+          u.goal={x:p.x,y:p.y};u.home=old
+          if(job==='attack')u.focus=p.id
+          continue
+        }
+        const row=Math.floor(i/cols),col=(i%cols)-(Math.min(cols,n-row*cols)-1)*.5
+        const space=formation===2?2:1
+        const back=(formation===1?Math.abs(col)+row:row)*space
+        let end={x:p.x-col*si*space-back*co,y:p.y+col*co*space-back*si}
+        end.x=clamp(end.x,0,map.w-1);end.y=clamp(end.y,0,map.h-1)
+        if(!u.boat)end=map.nearest(end,u.side)||map.nearest(p,u.side)||old
+        u.home=old;u.goal=end
+        if(job==='patrol')u.origin=old
+      }
+    }
+    function reach(a){
+      const t=a.type,d=units[t],tech=f(a.side).tech
+      let r=a.size?FrostTown.weapons[t]?.[0]||0:d.reach
+      if(!r)return 0
+      if(a.size)r+=(a.lv-1)*.42+(town.near(a,a.side,'watch',7)?1:0)
+      if(tech.bow&&(d?.role==='bow'||t==='horsebow'))r++
+      if(tech.optics&&['cannon','onager','cannonTower','gunner','warship'].includes(t))r+=1.5
+      if(d?.role==='naval'&&tech.sails)r+=.65
+      return r
+    }
+    function damage(a,b){
+      const t=a.type,u=b.type,att=units[t],def=units[u],role=def?.role,e=f(a.side),tech=e.tech,other=f(b.side).tech
+      const heavy=['cannon','onager','cannonTower','gunner','warship'].includes(t)
+      const arrow=att?.role==='bow'||['horsebow','galley','ballista'].includes(t)||a.size&&!heavy
+      let armor=def?def.armor:b.lv*1.5+(FrostTown.fort(u)?3:0)
+      let hit=att?att.damage:FrostTown.weapons[t][1]+(a.lv-1)*(heavy?14:6)
+      if(other.armor&&(role==='foot'||role==='rider'))armor+=3
+      if(arrow&&other.horses&&role==='rider')armor+=5
+      if(arrow&&u==='ram')armor+=23
+      if(arrow&&role==='siege'&&u!=='ram')armor+=6
+      if(arrow&&tech.bolts&&['archer','crossbow','tower','keep','ballista','horsebow'].includes(t))hit+=4
+      if(att&&['foot','rider'].includes(att.role))hit+=(tech.metal?5:0)+(!a.side&&g.realm.bonus(1)?3:0)
+      if(t==='spear'&&role==='rider')hit+=23+(tech.pikes?14:0)
+      if(t==='sword')hit+=role==='foot'?5:role==='siege'?28:b.size?7:0
+      if(t==='archer'&&(role==='foot'||role==='civil'))hit+=6
+      if(t==='crossbow'&&role==='rider')hit+=8
+      if(t==='knight')hit+=role==='bow'||role==='gun'?12:role==='siege'?22:0
+      if((t==='lancer'||t==='knight')&&a.charge>=3&&!b.size&&u!=='spear')hit+=(t==='lancer'?45:24)+(tech.stirrups?16:0)
+      if(t==='horsebow'&&role==='foot')hit+=6
+      if(t==='musketeer'){if(armor>=4)hit+=13;armor*=.1}
+      if(t==='galley'&&(u==='warship'||u==='boat'))hit+=18
+      if(t==='ballista'&&u==='galley')hit+=22
+      if(t==='warship'&&b.size)hit+=86
+      if(t==='gunner'&&b.size)hit+=36
+      if(b.boat&&other.hull)armor+=4
+      if(t==='scout'&&['civil','bow'].includes(role))hit+=7
+      if(t==='ram'&&b.size)hit+=98+(tech.engineering?40:0)
+      if(t==='cannon'&&b.size)hit+=110
+      if(t==='onager'&&b.size)hit+=33
+      if(arrow&&b.size)hit*=.55
+      if(t==='crossbow'||t==='keep'||t==='ballista')armor=Math.max(0,armor-6)
+      if(heavy)armor*=.25
+      if((att?.role==='siege'||t==='cannonTower')&&town.has(a.side,'factory'))hit*=1.3
+      if(a.size&&e.nation===0&&s.units.some(v=>v.inside===a.id))hit*=1.22
+      if(!a.size&&town.near(a,a.side,'castle',6))hit*=1.12
+      if(!a.size&&s.units.some(v=>v.type==='banner'&&v.side===a.side&&v!==a&&alive(v)&&dist(v,a)<4))hit*=1.2
+      return Math.max(u==='ram'&&arrow?1:2,Math.round(hit-armor))
+    }
+    const shortest=t=>t==='warship'?3:t==='cannon'?2.5:['onager','cannonTower','gunner'].includes(t)?2:0
+    function harm(v,n,side,t){
+      if(!alive(v)||v.side===side)return
+      const was=v.hp
+      v.hp=Math.max(0,v.hp-n);v.rest=0
+      if(t!=='fire')v.flash=.23
+      if(t!=='fire'&&v.size&&v.built&&v.hp<=v.max*.52&&!['trap','wall'].includes(v.type)){
+        if(!(v.fire>0)&&v.hp>0&&!v.side)g.event(FrostTown.defs[v.type].name+'起火 · 点建筑派人抢修',v,true)
+        v.fire=14
+      }
+      if(t==='keep'&&units[v.type]?.role==='rider')v.slow=2.5
+      if(side&&v.size&&v.type!=='wall'&&s.time>=s.noticeAt&&(was===v.max||v.hp<v.max*.4)){
+        s.noticeAt=s.time+6
+        g.event(FrostTown.defs[v.type].name+'遭到攻击',v,true)
+      }
+      if(v.hp>0)return
+      f(side).xp+=v.size?32:10
+      if(!side){
+        if(!v.size){s.stats.kills++;if(units[v.type].role==='siege')s.stats.siegeKills++}
+        if(v.outpost)s.stats.outpost++
+        if(v.boat)s.stats.sunk++
+        if(v.type==='dock')s.stats.enemyDock++
+        if(v.main)s.stats.conquest++
+      }else if(!v.size)s.stats.losses++
+      if(v.type==='explorer'&&!v.side){s.explorerAt=s.time+60;g.event('探险家受伤，回城休整 60 秒',v)}
+      if(v.size){
+        if(v.main)s.capitalLost=true
+        s.ruins.push({x:v.x,y:v.y,size:v.size,type:v.type,side:v.side,time:s.time,id:v.id})
+        if(s.ruins.length>80)s.ruins.shift()
+        for(const u of s.units)if(u.inside===v.id)release(u)
+        map.rebuild()
+        if(v.type!=='wall'||v.main)g.event((v.side?'攻陷敌方':'失去')+FrostTown.defs[v.type].name,v,!v.side)
+      }
+      if(v.type==='transport')g.fishing.disembark(v)
+      if(v.size&&visible(v))g.sound('thud')
+      if(!v.size&&(!side||visible(v)))s.fx.push({kind:v.boat?'wreck':'fall',x:v.x,y:v.y,v:v.type,side:v.side,life:v.boat?6:1.2})
+    }
+    function shoot(a,b){
+      const t=a.type,unit=units[t],n=damage(a,b),ranged=a.size||unit?.reach>=4
+      a.shot=.36;a.rest=0
+      if(!a.size){a.face=b.x>a.x?1:-1;a.walking=false}
+      if(!ranged){
+        if((t==='knight'||t==='lancer')&&a.charge>=3&&!b.size){
+          if(b.type==='spear')harm(a,19,b.side,b.type)
+          else {if(t==='lancer')b.slow=1.7;if(!a.side)s.stats.charges++}
+          if(visible(a))s.fx.push({kind:'shock',x:b.x,y:b.y,life:.45})
+        }
+        a.charge=0;harm(b,n,a.side,t);return
+      }
+      const heavy=['cannon','onager','cannonTower','gunner','warship'].includes(t),speed=t==='onager'?8:t==='musketeer'?36:heavy?15:18
+      const total=Math.max(.1,dist(a,b)/speed)
+      const radius=heavy?(t==='gunner'?2:t==='onager'?1.8:1.45)*(f(a.side).tech.powder&&t!=='onager'?1.4:1):0
+      s.shots.push({t,side:a.side,x:a.x,y:a.y,start:a.size?1.75:1,tx:b.x,ty:b.y,target:b.id,n,total,left:total,radius})
+      if((heavy||t==='musketeer')&&visible(a)){
+        if(s.time>s.soundAt){g.sound('thud');s.soundAt=s.time+.22}
+        if(t!=='onager')s.fx.push({kind:'smoke',x:a.x,y:a.y,life:.86})
+      }
+    }
+    function projectiles(dt){
+      for(let i=s.shots.length-1;i>=0;i--){
+        const a=s.shots[i],b=g.get(a.target)
+        if(a.radius===0&&alive(b)){a.tx=b.x;a.ty=b.y}
+        if((a.left-=dt)>0)continue
+        if(!a.radius)harm(b,a.n,a.side,a.t)
+        else{
+          const point={x:a.tx,y:a.ty}
+          const hit=v=>{
+            if(!alive(v)||v.side===a.side)return
+            const d=range(point,v)
+            if(d<a.radius){
+              let n=a.n
+              if(v.id!==a.target)n=Math.round(Math.min(a.n,a.t==='cannon'?70:52)*(.86-.45*d/a.radius))
+              harm(v,n,a.side,a.t)
             }
           }
-          if(hp<40*lv){
-            rect(c,a,6,b-a,4,0,'#51251d')
-            rect(c,a,6,(b-a)*hp/(40*lv),4,0,'#bbb078')
+          for(const v of s.units)hit(v)
+          for(const v of s.buildings)hit(v)
+          s.fx.push({kind:'blast',x:a.tx,y:a.ty,r:a.radius,life:.55})
+        }
+        s.shots.splice(i,1)
+      }
+    }
+    function target(a,r,ground=false){
+      const building=!!a.size,side=a.side,t=a.type,min=shortest(t)
+      let best=null,weight=Infinity
+      for(const u of s.units){
+        if(!alive(u)||u.side===side||Math.abs(a.x-u.x)>r||Math.abs(a.y-u.y)>r||!visible(u,side))continue
+        if(u.boat&&!(building||units[t].reach>=4))continue
+        const d=dist(a,u)
+        if(d>r||d<min)continue
+        const k=units[u.type].role
+        let n=d
+        if(building){
+          if(a.priority===1&&k==='siege'||a.priority===3&&k==='rider')n-=20
+          if(a.priority===2)n=10*u.hp/u.max+d*.1
+          if(u.boat)n+=9
+        }else{
+          if(t==='spear'&&k==='rider'||t==='sword'&&k==='siege'||t==='knight'&&(k==='siege'||k==='bow'))n-=3
+          if(a.raid&&k==='civil')n-=6
+          if(k==='civil'&&!a.raid)n+=2
+          if(a.boat&&u.boat)n-=u.type==='boat'?3:6
+        }
+        if(n<weight){best=u;weight=n}
+      }
+      if(ground)for(const b of s.buildings){
+        if(!alive(b)||b.side===side||!visible(b,side)||b.type==='trap')continue
+        const d=range(a,b)
+        if(d>r||d<min)continue
+        let n=d+3
+        if(FrostTown.weapons[b.type])n-=2
+        if(t==='ram'||t==='cannon')n-=7
+        if(b.type==='wall'||b.type==='gate')n+=2
+        if(a.raid&&['mine','mill','lumber','dock','market','store'].includes(b.type))n-=5
+        if(b.type==='wonder'||b.main)n-=2
+        if(n<weight){weight=n;best=b}
+      }
+      return best
+    }
+    function defense(b,dt){
+      if(!b.built||b.hp<=0)return
+      if(b.fire>0){
+        b.fire=Math.max(0,b.fire-dt)
+        harm(b,b.max*.0027*dt,1-b.side,'fire')
+        if(b.hp<=0)return
+      }
+      b.cool=Math.max(0,b.cool-dt)
+      if(b.cool>0)return
+      if(b.type==='trap'){
+        const u=s.units.find(u=>u.side!==b.side&&alive(u)&&!u.boat&&dist(b,u)<1.1)
+        if(u){u.slow=3;harm(u,units[u.type].role==='rider'?38:15,b.side,b.type);b.cool=3;b.shot=.4}
+        return
+      }
+      const stats=FrostTown.weapons[b.type]
+      if(!stats)return
+      const e=target(b,reach(b))
+      if(!e){b.cool=.24;return}
+      const garrison=s.units.filter(v=>v.inside===b.id&&v.hp>0).length
+      let count=(b.type==='castle'?2:1)+Math.floor(garrison/3)
+      if(b.type==='cannonTower')count=1
+      b.cool=stats[2]/(1+garrison*.05)/(town.has(b.side,'bastion')&&b.type==='tower'?1.25:1)
+      for(let i=0;i<count;i++)shoot(b,e)
+    }
+    function heal(u,dt){
+      const candidates=s.units.filter(v=>v!==u&&v.side===u.side&&alive(v)&&v.hp<v.max-.01&&!v.boat&&units[v.type].role!=='siege'&&dist(u,v)<=5.4)
+      if(!candidates.length)return false
+      const b=candidates.sort((a,b)=>a.hp/a.max-b.hp/b.max)[0]
+      if(dist(u,b)>4.2){
+        if(u.stance===2)return false
+        map.walk(u,b,4.2,dt)
+      }else if(u.cool<=0){
+        u.cool=1;u.shot=.36;b.hp=Math.min(b.max,b.hp+(f(u.side).tech.medicine?19.2:12))
+        s.fx.push({kind:'heal',x:b.x,y:b.y,life:.54})
+      }
+      return true
+    }
+    function naval(u,dt){
+      const d=units[u.type],side=u.side
+      if(town.near(u,side,'dock',3)&&u.rest>=3)u.hp=Math.min(u.max,u.hp+dt*5)
+      if(u.type==='boat')return g.fishing.boat(u,dt)
+      const sail=p=>g.fishing.steer(u,p.x,dt,p.y)
+      if((u.job==='move'||u.job==='land')&&u.goal){
+        if(sail(u.goal)){
+          if(u.job==='land')g.fishing.disembark(u)
+          town.task(u,null)
+        }
+        return
+      }
+      if(u.type==='transport')return
+      const r=reach(u),min=shortest(u.type)
+      let v=g.get(u.focus)
+      if(u.job==='attack'){
+        v=g.get(u.target)
+        if(!alive(v)||v.side===side){town.task(u,null);v=null}
+      }else if((u.look-=dt)<=0){
+        u.look=.28;v=u.stance===3?null:target(u,r,true)
+      }
+      if(!alive(v))v=null
+      u.focus=v?.id||0
+      if(v){
+        const delta=range(u,v)
+        if(delta<=r&&delta>=min){
+          if(u.cool<=0){shoot(u,v);u.cool=d.cool}
+        }else if(u.job==='attack'&&delta>r)sail(v)
+        else if(delta<min&&u.stance!==2)g.fishing.steer(u,u.x+(u.x>v.x?4:-4),dt)
+        else u.focus=0
+        return
+      }
+      if(u.goal&&(u.job==='attackMove'||u.job==='patrol')&&sail(u.goal)){
+        if(u.job==='patrol'){const p=u.origin;u.origin=u.goal;u.goal=p}
+        else town.task(u,null)
+      }
+    }
+    function unitStep(u,dt){
+      const {side,type}=u,d=units[type]
+      if(!u.job&&u.commands?.length&&!u.inside){
+        const [cmd,...rest]=u.commands
+        const target=cmd.id?g.get(cmd.id):cmd
+        if(target){
+          if(cmd.job==='gather'||cmd.job==='build'||cmd.job==='repair')town.task(u,cmd.job,target)
+          else order([u],target,cmd.job,cmd.formation)
+        }
+        u.commands=rest
+      }
+      u.braced=u.walking?0:u.braced+dt
+      u.cool=Math.max(0,u.cool-dt);u.rest+=dt;u.slow=Math.max(0,u.slow-dt)
+      u.work=0;u.walking=false
+      if(u.inside){
+        if(!g.get(u.inside)?.hp)release(u)
+        else u.hp=Math.min(u.max,u.hp+dt*2)
+        return
+      }
+      if(u.alert){
+        const b=g.get(u.target)
+        if(!alive(b)||b.side!==side)return release(u)
+        if(map.walk(u,b,.92,dt)){u.inside=b.id;u.x=b.x;u.y=b.y;u.home={x:b.x,y:b.y}}
+        return
+      }
+      if(u.boat)return naval(u,dt)
+      if(u.job==='board')return g.fishing.board(u,dt)
+      if(u.type==='trader')return town.trade(u,dt)
+      if(u.type==='villager'&&['gather','build','repair'].includes(u.job))return town.work(u,dt)
+      if(u.hp<u.max&&u.rest>7&&(town.has(side,'priory')||!side&&s.stats.wonder>=90))u.hp=Math.min(u.max,u.hp+dt*2)
+      const speed=d.speed*(u.slow>0?.48:1)*(d.role==='rider'&&town.has(side,'cavalry')?1.25:1)
+      if(u.job==='move'&&u.goal){
+        if(map.walk(u,u.goal,.48,dt,false,speed)){u.home=u.goal;town.task(u,null)}
+        return
+      }
+      if(u.type==='healer'&&u.stance!==3&&heal(u,dt))return
+      let b=g.get(u.focus)
+      const r=reach(u),manual=u.job==='attack'&&d.damage
+      if(manual){
+        b=g.get(u.target)
+        if(!alive(b)||b.side===side){
+          const end=u.goal;town.task(u,side?'attackMove':null);u.goal=end;u.home={x:u.x,y:u.y}
+          b=null
+        }
+      }else{
+        const leash=u.stance===2?r:u.job==='attackMove'||u.job==='patrol'||u.stance===1?Math.max(5,r+.6):Math.max(3.5,r)
+        if(!alive(b)||!visible(b,side)||range(u,b)>leash+.85||u.stance===0&&!u.job&&dist(u,u.home)>5)b=null
+        if((u.look-=dt)<=0&&u.stance!==3&&d.damage){
+          u.look=.29+u.id%7*.023
+          b=target(u,leash,u.job==='attackMove'||u.stance===1||side===1&&u.wave>0)
+        }
+      }
+      u.focus=b?.id||0
+      const advance=(p,limit)=>{
+        const ok=map.walk(u,p,limit,dt,true,speed)
+        if(!ok&&u.block&&d.damage&&u.cool<=0){
+          const block=g.get(u.block)
+          if(alive(block)&&range(u,block)<=r&&range(u,block)>=shortest(type)){
+            shoot(u,block);u.cool=d.cool
+          }
+        }
+        return ok
+      }
+      if(b){
+        const delta=range(u,b)
+        if(delta<=r&&delta>=shortest(type)){
+          if(type==='horsebow'&&u.stance!==2&&delta<2.7&&u.cool>.3){
+            const k=2.4/Math.max(.2,dist(u,b))
+            const pt=map.nearest({x:u.x+(u.x-b.x)*k,y:u.y+(u.y-b.y)*k},side,2)
+            if(pt)map.walk(u,pt,.7,dt,false,speed)
+          }
+          if(u.cool<=0&&(type!=='gunner'||u.braced>=1.2)){
+            shoot(u,b);u.cool=d.cool*(d.role==='gun'&&f(side).tech.cartridges?.78:1)
+          }
+          return
+        }
+        if(delta<shortest(type)){
+          if(u.stance!==2){
+            const k=3/Math.max(.08,dist(u,b))
+            const pt=map.nearest({x:clamp(u.x+(u.x-b.x)*k,0,map.w-1),y:clamp(u.y+(u.y-b.y)*k,0,map.h-1)},side,3)
+            if(pt)map.walk(u,pt,.8,dt,false,speed)
+          }
+          return
+        }
+        if(u.stance!==2||manual)advance(b,r)
+        return
+      }
+      if(u.job==='guard'){
+        const v=g.get(u.target)
+        if(!alive(v))town.task(u,null)
+        else if(range(u,v)>2.2)map.walk(u,v,1.8,dt,false,speed)
+        return
+      }
+      if(u.job==='attackMove'||u.job==='patrol'||u.job==='attack'){
+        if(!u.goal){town.task(u,null);return}
+        if(!advance(u.goal,.85))return
+        if(u.route?.length){u.goal=u.route.shift();u.path=null}
+        else if(u.job==='patrol'){const p=u.origin;u.origin=u.goal;u.goal=p}
+        else{u.home={x:u.x,y:u.y};town.task(u,null)}
+      }else if(u.stance===0&&u.home&&dist(u.home,u)>1.6)map.walk(u,u.home,1,dt,false,speed)
+    }
+    function separate(){
+      // Keep individual formations legible, even on a narrow bridge. Repulsion
+      // never moves a unit onto water, through walls or outside the scenario.
+      const bins=new Map()
+      for(const a of s.units){
+        if(!alive(a)||a.boat)continue
+        const x=Math.floor(a.x),y=Math.floor(a.y)
+        for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){
+          const others=bins.get((y+j)*map.w+x+i)
+          if(!others)continue
+          for(const b of others){
+            if(Math.abs(a.x-b.x)>.85||Math.abs(a.y-b.y)>.85)continue
+            const r=soldier(a)&&soldier(b)?.72:.5
+            const d=dist(a,b)
+            if(d>=r)continue
+            const v=Math.min((a.walking||b.walking)?.014:.072,(r-d)*.26),dx=d?(a.x-b.x)*v/d:v,dy=d?(a.y-b.y)*v/d:0
+            if(map.free(a.x+dx,a.y+dy,a.side)){a.x+=dx;a.y+=dy}
+            if(map.free(b.x-dx,b.y-dy,b.side)){b.x-=dx;b.y-=dy}
+          }
+        }
+        const k=y*map.w+x
+        if(!bins.has(k))bins.set(k,[])
+        bins.get(k).push(a)
+      }
+    }
+    function capture(dt){
+      let all=true
+      for(const p of s.posts){
+        let red=0,blue=0
+        for(const u of s.units)if(alive(u)&&soldier(u)&&dist(u,p)<2.48){if(u.side)red++;else blue++}
+        p.contested=!!(red&&blue)
+        const old=p.owner
+        if(!p.contested&&(red||blue)){
+          p.value=clamp(p.value+Math.sign(blue-red)*Math.min(3,Math.sqrt(red+blue))*dt/6,-1,1)
+          if(p.value>=1)p.owner=0
+          if(p.value<=-1)p.owner=1
+          if(old===1&&p.value>0&&p.value<1||old===0&&p.value<0&&p.value>-1)p.owner=-1
+        }
+        if(old!==p.owner){
+          if(p.owner!==-1)f(p.owner).xp+=38
+          g.event(p.owner===0?'占领据点 · 开通商路':p.owner===1?'敌军占领了据点':'据点争夺中',p,p.owner!==0)
+        }
+        if(p.owner!==-1&&!p.contested)town.credit(p.owner,'gold',dt*.87)
+        if(p.owner!==0||red)all=false
+      }
+      s.stats.control=all?s.stats.control+dt:0
+      s.stats.wonder=town.has(0,'wonder')?s.stats.wonder+dt:0
+    }
+    function tick(dt){
+      s.eye-=dt
+      const sightTick=s.eye<=0
+      if(sightTick){reveal();s.eye=.24}
+      for(const b of s.buildings){
+        b.flash=Math.max(0,b.flash-dt);b.shot=Math.max(0,b.shot-dt)
+        defense(b,dt)
+      }
+      for(const u of s.units){
+        u.flash=Math.max(0,u.flash-dt);u.shot=Math.max(0,u.shot-dt)
+        if(u.hp>0){
+          const x=u.x,y=u.y
+          unitStep(u,dt)
+          if(u.type==='lancer'||u.type==='knight'){
+            const n=Math.hypot(u.x-x,u.y-y)
+            u.charge=n>.01?Math.min(4,u.charge+n):Math.max(0,u.charge-dt*1.5)
           }
         }
       }
-      c.restore()
+      projectiles(dt)
+      separate();capture(dt)
+      s.units=s.units.filter(u=>u.hp>0)
+      s.buildings=s.buildings.filter(b=>b.hp>0)
+      s.fx=s.fx.filter(a=>(a.life-=dt)>0)
+      if(s.ruins.length&&s.time-s.ruins[0].time>140)s.ruins.shift()
+      robot(dt)
     }
-    if(s.gate){
-      const shut=s.gateHp>0&&!s.gateOpen
-      for(const d of [-1,1]){
-        const x=216+d*20
-        rect(c,x-6,438,12,22,0,'#6d6457','#312a21',2)
-        rect(c,x-7,436,14,4,0,'#d6d1c5','#584937',1)
-        line(c,x,444,x,449,'#161817',1.8)
-        if(shut){
-          rect(c,216+(d<0?-14:0),442,14,17,0,s.gate===3?'#565651':'#754525','#352111',1.4)
-          for(const k of [3,7,11])line(c,216+d*k,443,216+d*k,459,'#ae856469',1)
-          for(let i=0;i<s.gate;i++)line(c,216+d,445+5*i,216+d*13,445+5*i,'#232222',1.9)
-          dot(c,216+d*3,451,1.8,'#efbf6a')
+    function prepareAI(){
+      const first=spec.first*difficulties[s.difficulty].first
+      s.ai={next:first||-1,wave:0,plan:null,think:3,active:[],last:0,scouted:false,scoutAt:first*.44,intel:[],lastRaid:0,navalAt:24}
+    }
+    function truce(seconds){
+      const a=s.ai
+      a.next=Math.max(a.next,s.time+seconds);a.plan=null;a.active=[];a.scouted=false
+      a.scoutAt=s.time+seconds*.87;a.truce=s.time+seconds
+      for(const u of s.units)if(u.side&&soldier(u)){
+        u.wave=0;u.raid=false;u.scouting=false;u.retreat=true
+        order([u],u.boat?{x:map.w-5,y:map.mid-2}:map.home[1],'move')
+      }
+      s.shots=s.shots.filter(v=>!v.side)
+    }
+    function difficulty(n){
+      const a=s.ai,old=difficulties[s.difficulty],d=difficulties[n]
+      if(!d||s.difficulty===n)return
+      const factor=a.wave?d.gap/old.gap:d.first/old.first
+      s.difficulty=n
+      if(a.next>=0){
+        const left=Math.max(0,a.next-s.time)
+        a.next=s.time+(factor>=1?Math.max(left*factor,d.warning):Math.min(left,Math.max(8,left*factor)))
+        if(a.truce)a.next=Math.max(a.next,a.truce)
+        if(a.plan)a.plan=forecast()
+        a.scoutAt=Math.min(a.scoutAt,s.time+(a.next-s.time)*.45)
+      }
+      a.think=Math.min(a.think,d.think)
+      g.event('敌军难度 · '+d.name,map.home[1])
+    }
+    function callWave(){
+      if(!s.buildings.some(t=>t.side&&t.main&&t.hp>0))return
+      s.ai.truce=0;s.ai.next=s.time+3;s.ai.plan=forecast()
+      g.event('已挑战敌军 · 3 秒后出兵',map.bridges[s.ai.plan.lanes[0]],true)
+    }
+    function eyeReport(){
+      const a=s.ai
+      // Scouts and raiding parties report what they saw. A newly fortified
+      // crossing outside enemy sight stays an effective surprise.
+      for(const b of s.buildings)if(!b.side&&b.hp>0&&visible(b,1)){
+        const item={x:b.x,y:b.y,id:b.id,type:b.type,lv:b.lv,time:s.time}
+        const old=a.intel.find(v=>v.id===b.id)
+        if(old)Object.assign(old,item)
+        else a.intel.push(item)
+      }
+      a.intel=a.intel.filter(p=>s.time-p.time<125&&(!visible(p,1)||g.get(p.id)?.hp))
+      const seen=military(0).filter(u=>visible(u,1))
+      if(seen.length){
+        const count=k=>seen.filter(u=>units[u.type].role===k).length
+        a.counter=count('rider')>seen.length*.38?'spear':count('bow')>seen.length*.38?'knight':count('foot')>seen.length*.5?'archer':null
+      }
+    }
+    function forecast(){
+      const a=s.ai,d=s.difficulty,wave=a.wave+1
+      const routes=map.bridges.map((b,i)=>{
+        let threat=d===0?dist(b,map.home[0]):dist(b,map.home[1])*.11+((i+wave+spec.seed)%map.bridges.length)*.65
+        if(d>0){
+          for(const v of a.intel)if(dist(v,b)<9)threat+=(FrostTown.weapons[v.type]?5:v.type==='wall'?1:.4)*v.lv
+          for(const u of military(0))if(visible(u,1)&&dist(b,u)<7)threat+=1.7
+          if(s.posts[i].owner===0)threat+=3
+        }
+        return {i,threat}
+      }).sort((p,q)=>p.threat-q.threat)
+      const lanes=[routes[0].i]
+      if(routes.length>1&&(d===3||d===2&&wave%2===0||f(0).age>=3&&d>=1&&wave%3===0))lanes.push(routes[1].i)
+      const raid=d>=2||d===1&&wave%3===0
+      const siege=f(1).age>=3&&wave>=(d>=2?2:3)
+      const escalation=Math.min(6,Math.sqrt(wave-1)*1.75)+Math.max(0,f(0).age-1)*1.52
+      const strength=Math.min(33,Math.max(2,Math.round((4+escalation+Math.min(6,s.stats.conquest))*difficulties[d].size)))
+      const label=lanes.map(i=>bridges[i]).join('、')
+      return {lanes,raid,siege,strength,label,counter:d>=2?a.counter:null,wave}
+    }
+    function mobilize(){
+      const a=s.ai,plan=a.plan||forecast(),diff=s.difficulty
+      const e=f(1),home=map.home[1],base=map.home[0],crew=military(1).filter(u=>!u.wave&&!u.scouting&&!u.retreat)
+      const picked=[],count=plan.strength
+      const rally=town.all(1,'barracks')[0]||home
+      // A fixed levy keeps defensive scenarios playable even after a raid on
+      // the enemy economy. Further ranks, counters and replacements cost stock.
+      const take=(type,levy=false)=>{
+        const existing=crew.findIndex(u=>u.type===type)
+        let u
+        if(existing>=0)u=crew.splice(existing,1)[0]
+        else if(e.age>=units[type].age&&town.room(1)>=units[type].pop&&(levy||town.pay(1,units[type].price)))u=spawn(1,type,rally)
+        if(u)picked.push(u)
+      }
+      if(plan.siege)take(e.age===4&&plan.wave%2===0?'cannon':'ram',true)
+      if(plan.siege&&(diff===3||plan.wave>=5))take('onager',true)
+      const available=e.age>=4?['musketeer','sword','lancer','spear','gunner','knight','crossbow','healer','horsebow','banner']:
+        e.age===3?['sword','archer','spear','knight','crossbow','healer','banner','lancer']:e.age===2?['sword','archer','spear','scout','horsebow']:['spear','sword','spear']
+      if(plan.raid)take(e.age>=3&&diff>1?'knight':'scout',true)
+      for(let i=picked.length;i<count;i++){
+        const choice=plan.counter&&i%3===1&&units[plan.counter].age<=e.age?plan.counter:available[(i+plan.wave)%available.length]
+        take(choice,i<Math.max(2,Math.floor(count*.6)))
+      }
+      while(picked.length<count&&crew.length>Math.min(2,diff))picked.push(crew.shift())
+      if(!picked.length){
+        a.next=s.time+Math.max(30,difficulties[diff].warning+10);a.plan=null
+        return
+      }
+      const priority=s.buildings.find(v=>v.side===0&&v.type==='wonder'&&v.hp>0)
+      const raids=a.intel.filter(v=>['market','lumber','mine','farm','dock','mill','store','house'].includes(v.type))
+      const flank=raids[plan.wave%raids.length]||{x:base.x+(plan.lanes[0]===0?-4:4),y:base.y+2}
+      for(let i=0;i<picked.length;i++){
+        const u=picked[i],role=units[u.type].role,raid=plan.raid&&role==='rider'
+        const lane=map.bridges[plan.lanes[(raid?1:role==='siege'?0:i%3===2?1:0)%plan.lanes.length]]
+        const dx=i%3-1,bridge={x:lane.x+dx,y:lane.y}
+        const objective=priority|| (raid?flank:base)
+        order([u],bridge,'attackMove')
+        u.goal=bridge
+        u.route=[{x:lane.x+dx,y:lane.y+2},{x:clamp(Math.round(objective.x)+dx,0,map.w-1),y:Math.round(objective.y)}]
+        u.wave=plan.wave;u.raid=raid;u.stance=1
+      }
+      a.active.push({id:plan.wave,at:s.time,size:picked.length,lanes:plan.lanes})
+      a.wave++;a.last=s.time;a.plan=null;a.scouted=false
+      a.next=s.time+Math.max(24,spec.gap*difficulties[diff].gap-Math.min(10,a.wave*1.15))
+      a.scoutAt=s.time+(a.next-s.time)*.45
+      g.event(picked.length+' 名敌军从'+plan.label+'进攻',map.bridges[plan.lanes[0]],true)
+    }
+    function economy(){
+      const a=s.ai,e=f(1),d=s.difficulty,home=map.home[1],period=difficulties[d].think
+      const all=type=>town.all(1,type),army=military(1)
+      const builders=s.units.filter(u=>u.type==='villager'&&u.side===1&&u.hp>0)
+      const building=t=>s.buildings.some(b=>b.type===t&&b.side===1&&b.hp>0)
+      const safe=army.filter(u=>!u.wave&&!u.scouting&&!u.retreat)
+      for(const u of builders)if(!u.job){
+        const order=['food','wood','gold','food','stone','wood','food','gold']
+        const low=FrostTown.keys.find(k=>e.stock[k]<55&&!builders.some(v=>v.kind===k&&v.job==='gather'))
+        const n=town.resource(u,low||order[u.id%order.length])||town.resource(u,'wood')
+        if(n)town.task(u,'gather',n)
+      }
+      const {used,cap,queued}=town.count(1),busy=builders.filter(u=>u.job==='build').length
+      const limit=7+e.age*2+d*2
+      const recruit=(t,list)=>{
+        const b=all(t).find(b=>b.queue.length===0)
+        if(!b)return
+        const types=list.filter(k=>units[k].age<=e.age&&town.pay(1,units[k].price,false))
+        if(types.length)town.queue(b,'train',types[Math.floor(s.time/period)%types.length])
+      }
+      if(builders.length<limit)recruit('center',['villager'])
+      if(!busy&&builders.length){
+        let type=''
+        let assigned=false
+        const repair=d>=2&&e.stock.wood>35&&!builders.some(u=>u.job==='repair')
+        for(const b of s.buildings){
+          if(!b.side||b.hp<=0||b.built&&(!repair||b.hp>=b.max*.65))continue
+          const workers=town.builders(1,b,b.built?1:2)
+          if(!workers.length)continue
+          town.assignGroup(workers,[b],b.built?'repair':'build')
+          assigned=true;break
+        }
+        if(!assigned){
+          const next=['','guild','cavalry','factory'][e.age]
+          if(cap-used-queued<4&&cap<150)type='house'
+          else if(next&&s.time>e.age*(125-d*15)&&!town.locked(next,1)&&town.pay(1,town.price(next,1),false))type=next
+          else type=['barracks','lumber','farm','range','mine','stable','forge','tower','workshop','abbey','market','university','castle'].find(t=>!building(t)&&!town.locked(t,1)&&town.pay(1,town.price(t,1),false))
+          if(type){
+            const q=type==='tower'||type==='castle'?map.bridges[a.wave%map.bridges.length]:home
+            const p=town.locate(type,1,{x:q.x+(a.wave%2?3:-3),y:q.y+(q===home?1:-4)})
+            if(p)town.place(1,[p])
+          }
         }
       }
-      if(!shut)txt(c,s.gateHp?'开':'破',216,449,13,'#fff','#532c1b')
-      if(s.gateHp<60*s.gate)Art.bar(c,197,459,38,5,s.gateHp/(60*s.gate),'#c5ae62','#4d2734')
-    }
-    if(s.town.trap)for(const [i,{dx,dy}] of lanes.entries()){
-      if(s.raid?.traps[i]>0)continue
-      const x=216+dx*120,y=403+dy*120
-      line(c,x-10*dy,y-10*dx,x+10*dy,y+10*dx,'#7e4941',2)
-      for(const d of [-1,1])dot(c,x+10*d*dy,y+10*d*dx,3,'#ffcb72','#74412d',1.4)
-    }
-    if(s.storm)rect(c,0,0,432,800,0,'#5e97cd33')
-    for(let i=0;i<(s.storm?80:24);i++){
-      const phase=s.reduced?0:t
-      dot(c,(64+i*59+phase*(s.storm?77:6))%440,(i*193+phase*(s.storm?82:23))%812,.8+i%3*.44,'#ffffffc9')
-    }
-  }
-
-  function unit(c,x,y,kind,time,ice,flash){
-    const guard=kind==='guard',heavy=kind==='brute'
-    c.save();c.translate(x,y)
-    const stride=Math.sin(time*10)
-    const k=heavy?1.26:kind==='runner'?.89:1
-    c.scale((x<216?-1:1)*k,k)
-    oval(c,0,6,12,4,'#181c2377')
-    oval(c,0,6,12,4,null,guard?'#b4d2e7':'#933422',1.5)
-    if(!FrostView.stamp(c,'camp',guard?10:11,0,-12-Math.abs(stride*1.7),42,42)){
-      for(const d of [-1,1])line(c,4*d,-5,4*d+stride*2,5,'#372717',3)
-      path(c,[-9,-2,-5,-21,6,-21,9,-2],guard?'#20455d':'#78291b')
-      dot(c,0,-23,4,'#53342a')
-    }
-    if(ice)oval(c,0,-10,16,19,'#86c3e357','#cdedff',1)
-    if(flash)oval(c,0,-9,12,16,'#ffedb866')
-    c.restore()
-  }
-  function draw(c,s,t){
-    const r=s.raid
-    if(!r)return
-    for(const g of r.guards)unit(c,g.x,g.y,'guard',s.reduced?0:t)
-    for(const u of r.enemies){
-      if(!u.hp)continue
-      const {dx,dy}=lanes[u.lane]
-      if(u.at>r.age){
-        if(u.at-r.age<.85+1.5*s.town.watch){
-          const x=clamp(u.x,16,416),y=clamp(u.y,181,631)
-          FrostView.frame(c,x,y,20,22,'#7d2a1a','#e6c582')
-          txt(c,'!',x,y-1,15)
-        }
-        continue
+      if(safe.length<5+e.age+d*2+Math.min(7,a.wave)){
+        recruit('barracks',a.counter==='spear'?['spear']:['sword','spear'])
+        recruit('range',a.counter==='archer'?['archer']:['archer','crossbow','musketeer'])
+        if(d>0)recruit('stable',['scout','knight','horsebow','lancer'])
+        if(d>0&&a.wave>0&&!safe.some(u=>units[u.type].role==='siege'))recruit('workshop',['ram','cannon'])
       }
-      const x=clamp(u.x,16,416),y=clamp(u.y,185,635)
-      unit(c,x,y,u.kind,s.reduced||u.stagger?0:t+u.at,u.ice,u.flash)
-      rect(c,x-15,y-37,30,4,0,'#2e211b','#e2c699',.9)
-      rect(c,x-15,y-37,30*u.hp/u.max,4,0,'#a82c1f')
-      if(u.stagger)star(c,x,y-25,5)
-    }
-    for(const f of r.fx){
-      const q=f.t/.58
-      c.save();c.globalAlpha=Math.min(1,2*(1-q))
-      if(f.kind==='smash')txt(c,f.text,f.x,f.y-22*q,15,'#ffe2a2','#76282a')
-      else if(f.kind==='snow'||f.kind==='trap'||f.kind==='hit'||f.kind==='slash'){
-        const color=f.kind==='snow'?'#fff':'#ffdf58'
-        for(let j=0;j<6;j++){
-          const a=j*tau/6
-          dot(c,f.x+Math.cos(a)*q*23,f.y+Math.sin(a)*q*23-6,3*(1-q),color)
-        }
-      }else{
-        const shot=f.kind==='cannon',done=clamp(f.t/.18,0,1)
-        const x=f.x+(f.ex-f.x)*done,y=f.y+(f.ey-f.y)*done-10
-        if(done<1){
-          line(c,f.x,f.y,x,y,f.kind==='frost'?'#acebff':'#fff4c9',2.8)
-          dot(c,x,y,shot?5:3,shot?'#443446':'#ffd753','#573833')
-        }else if(shot){
-          dot(c,x,y,12+40*q,'#ff8e3240','#ffc455',2)
-        }else star(c,x,y,6,f.kind==='frost'?'#6ee4ff':'#ffed67')
+      if(d>0||a.wave>0&&Object.keys(e.tech).length<5)for(const [key,[,t,age]] of Object.entries(FrostTown.tech)){
+        const b=all(t).find(b=>!b.queue.length)
+        if(b&&age<=e.age&&!e.tech[key]&&town.queue(b,'tech',key))break
       }
-      c.restore()
+      const ships=s.units.filter(u=>u.side&&u.boat&&u.type!=='boat'&&u.hp>0)
+      if(town.has(1,'dock')&&a.wave>0&&e.age>=2&&a.navalAt<s.time&&ships.length<1+d){
+        a.navalAt=s.time+Math.max(19,44-d*6)
+        const harbor=all('dock')[0]
+        const type=e.age>=4&&a.wave%2===0?'warship':a.wave%2===1?'ballista':'galley'
+        town.queue(harbor,'train',type)
+      }
+      for(const u of ships)if(!u.job&&!(a.truce>s.time)){
+        const prey=s.units.find(v=>v.boat&&!v.side&&v.hp>0&&visible(v,1))
+        const x=prey?.x??map.bridges[0].x-4
+        order([u],{x,y:map.river(x)+.7},'patrol')
+      }
+      if(d>1){
+        const fort=all().find(b=>b.lv<e.age&&b.lv<3&&FrostTown.weapons[b.type])
+        if(fort)town.upgrade(fort)
+        if(e.xp>=100&&!e.ship){
+          const i=FrostTown.freight.findIndex((v,j)=>v[1]<=e.age&&!e.sent.includes(j)&&j!==0)
+          if(i>=0)town.request(1,i)
+        }
+      }
+      if(d>0&&!a.scouted&&s.time>=a.scoutAt&&a.next>=0&&!(a.truce>s.time)){
+        const u=safe.find(v=>v.type==='scout')||safe.find(v=>v.type==='spear')
+        if(u){
+          const lane=map.bridges[(a.wave+spec.seed)%map.bridges.length]
+          u.scouting=true;u.turnAt=s.time+19;a.scouted=true
+          order([u],{x:lane.x,y:lane.y+2},d>1?'attackMove':'move')
+        }
+      }
+      if(a.truce>s.time)return
+      const raiders=military(0).filter(v=>visible(v,1)&&dist(v,home)<10)
+      if(raiders.length){for(const u of safe)if(!u.scouting&&!u.focus)order([u],raiders[0],'attackMove')}
+      else if(d===3&&a.wave&&safe.length>3){
+        const flag=s.posts.find(p=>p.owner!==1)
+        if(flag)order(safe.slice(-2),flag,'attackMove')
+      }
     }
+    function robot(dt){
+      const a=s.ai,d=s.difficulty,t=difficulties[d]
+      if(!s.buildings.some(b=>b.side===1&&b.main&&b.hp>0))return
+      if(a.next>=0){
+        if((a.think-=dt)<=0){
+          a.think=t.think;eyeReport();economy()
+          for(const u of military(1)){
+            if(u.scouting&&(u.hp<u.max*.62||s.time>u.turnAt)){
+              order([u],map.home[1]);u.scouting=false;u.retreat=true
+            }
+            if(u.retreat&&dist(u,map.home[1])<5){u.retreat=false;u.raid=false}
+            if(u.wave&&!u.job)order([u],map.home[0],'attackMove')
+          }
+        }
+        if(!a.plan&&a.next-s.time<=t.warning+(town.has(0,'watch')?8:0)){
+          a.plan=forecast()
+          g.event(a.plan.label+'发现敌军 · '+(a.plan.siege?'携带攻城器':'约 '+a.plan.strength+' 人'),map.bridges[a.plan.lanes[0]],true)
+          g.sound('thud')
+        }
+        if(s.time>=a.next)mobilize()
+      }
+      for(let i=a.active.length-1;i>=0;i--){
+        const wave=a.active[i],troops=s.units.filter(u=>u.wave===wave.id&&alive(u))
+        const elapsed=s.time-wave.at
+        if(!troops.length||elapsed>88+d*12||elapsed>13&&d<2&&troops.length<=wave.size*(d===0?.34:.16)){
+          for(const u of troops){u.wave=0;u.retreat=true;order([u],map.home[1],'move')}
+          a.active.splice(i,1)
+          s.stats.waves++;f(0).xp+=32
+          g.event('敌兵退却 · 获得 32 功勋',map.home[0]);g.sound('power')
+        }
+      }
+    }
+    return {spawn,military,order,tick,damage,reach,reveal,visible,seen,vision,bell,release,shelter,difficulty,callWave,prepareAI,truce,harm}
   }
-  return {start,step,hit,ground,draw}
+  return {create,units,soldier,ship,formations,stances,priorities,bridges}
 })()
