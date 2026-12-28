@@ -9,43 +9,107 @@ const out=new URL('.work/controls/',import.meta.url)
 mkdirSync(out,{recursive:true})
 const url=(args.find(v=>v.startsWith('https://'))||new URL(args.includes('--single')?'../output/单文件版/15-帝国之冬.html':'index.html',import.meta.url).href)+'?check&arcade=1&mode=endless&level=7&endless=50'
 const engines=args.includes('--all')?[chromium,webkit,firefox]:[args.includes('--webkit')?webkit:args.includes('--firefox')?firefox:chromium]
-// Hold the initial images, begin an order via real controls, then release
-// them. The resource for that order must be decoded before opening its UI.
+const initial=['army','camp','cavalry','citadel','infantry','standards','stride','town']
+const optional=['realm','fleet','ranged','wreck']
+const allSheets=[...initial,'labor','support','advance',...optional].sort()
+// The loading panel's CSS background can arrive before the renderer starts.
+const isSheet=path=>path.endsWith('.webp')&&!path.endsWith('/dawn.webp')
+// Hold the last decode for the startup checks. For order priority, hold
+// idle work instead so a real player can issue the order after startup.
 async function checkWarmup(browser,mode){
   const host='https://winter.test/'
   const page=await browser.newPage({viewport:{width:1280,height:760},serviceWorkers:'block'})
   page.setDefaultTimeout(6000)
   const events=[],exceptions=[]
-  let release
-  const hold=new Promise(done=>{release=done})
-  await page.addInitScript(()=>{
+  const order=optional.includes(mode)
+  await page.addInitScript(({mode,order,initial})=>{
+    if(order){
+      const hold=new Promise(done=>{window.releaseIdle=done})
+      const idle=window.requestIdleCallback?.bind(window)
+      window.requestIdleCallback=(fn,options)=>{
+        hold.then(()=>idle?idle(fn,options):setTimeout(fn,0))
+        return 1
+      }
+    }
+    window.progressLog=[]
+    const progress=new MutationObserver(()=>{
+      const bar=document.querySelector('#startup progress')
+      if(!bar)return progress.disconnect()
+      if(bar.position>=0&&bar.position!==progressLog.at(-1))progressLog.push(bar.position)
+    })
+    const watch=new MutationObserver(()=>{
+      const bar=document.querySelector('#startup progress')
+      if(!bar)return
+      watch.disconnect()
+      if(bar.position>=0)progressLog.push(bar.position)
+      progress.observe(bar,{attributes:true,attributeFilter:['value','max']})
+    })
+    watch.observe(document,{childList:true,subtree:true})
     window.completed=[]
     const native=HTMLImageElement.prototype.decode
     HTMLImageElement.prototype.decode=async function(){
       await native.call(this)
-      window.completed.push(this.src.split('/').pop().split('?')[0])
+      const id=new URL(this.src).pathname.match(/\/assets\/([\w-]+)\.webp$/)?.[1]
+      if(!id||id==='dawn')return
+      if(mode==='retry'&&initial.includes(id)&&completed.length===initial.length-1){
+        await new Promise(done=>{window.releaseDecode=done})
+      }
+      completed.push(id)
     }
-  })
+  },{mode,order,initial})
   page.on('pageerror',error=>exceptions.push(error.message))
   await page.route('**/*',async route=>{
     const url=new URL(route.request().url())
     if(url.origin!=='https://winter.test'||!/^\/(assets\/)?[a-z0-9.-]+$/i.test(url.pathname))return route.abort()
     const path=url.pathname.slice(1)
-    if(path.endsWith('.webp')){
+    if(isSheet(path)){
       const id=path.slice(7,-5)
       events.push(id)
-      if(id==='citadel'||id==='camp')await hold
+      if(id==='camp'&&mode==='startup'&&events.filter(v=>v===id).length===1)return route.fulfill({status:503,body:'sleeping'})
       if(id==='ranged'&&mode==='retry'&&events.filter(v=>v===id).length===1)return route.fulfill({status:503,body:'sleeping'})
       if(id==='fleet'&&mode==='retry')await new Promise(r=>setTimeout(r,2700))
     }
     return route.fulfill({path:new URL(path,import.meta.url).pathname})
   })
   try{
-    await page.goto(host+'index.html?check')
+    await page.goto(host+'index.html?check',{waitUntil:'domcontentloaded'})
     await page.waitForFunction(()=>window.lab?.run?.inspect)
-    await page.waitForTimeout(90)
-    assert.deepEqual(events.slice().sort(),['camp','citadel'])
-    if(mode!=='retry'){
+    const stage=()=>page.locator('#stage').evaluate(el=>[el.inert,getComputedStyle(el).visibility])
+    if(mode==='retry'){
+      await page.waitForFunction(()=>typeof window.releaseDecode==='function')
+      assert.deepEqual(events.slice().sort(),initial)
+      assert.deepEqual(await stage(),[true,'hidden'])
+      const before=()=>page.evaluate(()=>{
+        const {s}=lab.run.inspect()
+        return [lab.api.time,s.time,s.started,s.selected,s.camera]
+      })
+      const frozen=await before()
+      await page.keyboard.press('Enter')
+      await page.keyboard.press('a')
+      await page.keyboard.down('ArrowRight')
+      await page.evaluate(()=>lab.advance(120))
+      await page.keyboard.up('ArrowRight')
+      assert.deepEqual(await before(),frozen)
+      assert(await page.locator('#startup progress').isVisible())
+      const fraction=await page.locator('#startup progress').evaluate(el=>el.position)
+      assert(fraction>0&&fraction<1,'最后一张图集未完成解码 '+fraction)
+      assert.deepEqual(events.slice().sort(),initial)
+      await page.evaluate(()=>window.releaseDecode())
+    }else if(mode==='startup'){
+      const button=page.locator('#startup button')
+      await button.waitFor({state:'visible'})
+      assert.deepEqual(await stage(),[true,'hidden'])
+      assert.equal(events.filter(v=>v==='camp').length,1)
+      await button.click()
+    }
+    await page.waitForFunction(()=>!document.getElementById('startup'))
+    assert.deepEqual(await stage(),[false,'visible'])
+    const {completed,progressLog}=await page.evaluate(()=>({completed:window.completed,progressLog:window.progressLog}))
+    assert.deepEqual(completed.slice(0,initial.length).sort(),initial)
+    assert(progressLog.length>=2&&progressLog.every((v,i)=>v>=0&&v<=1&&(!i||v>=progressLog[i-1])),
+      '启动进度应单调递增 '+progressLog.join(','))
+    if(order){
+      assert.deepEqual(events.slice().sort(),initial)
       const press=selector=>page.locator(selector).click()
       await press('[data-action=build]')
       if(mode==='fleet')await press('[data-act=tab-河运]')
@@ -57,17 +121,18 @@ async function checkWarmup(browser,mode){
       assert.equal(await page.evaluate(()=>lab.run.inspect().s.buildings.at(-1).built),false)
       await page.evaluate(()=>lab.advance(90))
       assert(await page.evaluate(()=>lab.run.inspect().s.time>1))
-    }
-    release()
-    await page.waitForFunction(()=>new Set(completed).size===9,null,{timeout:12000})
-    assert.equal(events.length,mode==='retry'?10:9)
-    const optional=events.filter(v=>['realm','fleet','ranged','wreck'].includes(v))
-    if(mode!=='retry'){
-      assert.equal(optional[0],mode,'实际订单未优先预热 '+events.join(','))
-      assert.equal(await page.evaluate(()=>lab.run.inspect().s.buildings.at(-1).built),false)
+      await page.evaluate(()=>window.releaseIdle())
     }else{
-      assert.equal(events.filter(v=>v==='ranged').length,2)
-      assert.equal(events.filter(v=>v==='fleet').length,1)
+      await page.keyboard.press('Enter')
+      await page.evaluate(()=>lab.advance(90))
+      assert(await page.evaluate(()=>lab.run.inspect().s.time>1))
+    }
+    await page.waitForFunction(n=>new Set(window.completed).size===n,allSheets.length,{timeout:12000})
+    const repeated=mode==='retry'?['ranged']:mode==='startup'?['camp']:[]
+    assert.deepEqual(events.slice().sort(),[...allSheets,...repeated].sort(),'仅失败图集允许重新下载')
+    if(order){
+      assert.equal(events.find(v=>optional.includes(v)),mode,'实际订单未优先预热 '+events.join(','))
+      assert.equal(await page.evaluate(()=>lab.run.inspect().s.buildings.at(-1).built),false)
     }
     const hits=events.slice()
     await page.keyboard.press('m')
@@ -80,7 +145,7 @@ async function checkWarmup(browser,mode){
     assert.deepEqual(events,hits)
     assert.deepEqual(exceptions,[])
     console.log('WARM',browser.browserType().name(),mode,events.join(' → '))
-  }finally{release();await page.close()}
+  }finally{await page.close()}
 }
 
 const failures=[]
@@ -93,7 +158,8 @@ for(const engine of engines){
     page.setDefaultTimeout(6000)
     page.on('pageerror',e=>errors.push(e.message))
     page.on('request',req=>{
-      if(new URL(req.url()).pathname.endsWith('.webp'))loaded.push(new URL(req.url()).pathname.split('/').pop())
+      const path=new URL(req.url()).pathname
+      if(isSheet(path))loaded.push(path.split('/').pop())
     })
     page.on('requestfailed',req=>{if(!req.failure().errorText.match(/cancel|abort/i))errors.push(req.url().slice(0,120))})
     const snap=async tag=>{await page.evaluate(()=>lab.draw());await page.screenshot({path:new URL(name+'-'+label+'-'+tag+'.png',out).pathname})}
@@ -151,7 +217,7 @@ for(const engine of engines){
     }
     try{
       await page.goto(url,{timeout:30000});await ready()
-      if(!args.includes('--single'))assert.deepEqual(loaded.slice(0,2).sort(),['camp.webp','citadel.webp'])
+      if(!args.includes('--single'))assert.deepEqual(loaded.slice(0,initial.length).sort(),initial.map(id=>id+'.webp'))
       await task({page,state,key,press,act,menu,snap,reload,step,ready,click,point,loaded})
       assert.deepEqual(errors,[])
       console.log('PASS',name,label)
@@ -163,9 +229,75 @@ for(const engine of engines){
   }
   try{
     if(!args.includes('--single')&&!url.startsWith('https://')){
-      for(const mode of ['fleet','realm','wreck','retry'])await checkWarmup(browser,mode)
+      for(const mode of ['retry','startup','fleet','realm','wreck'])await checkWarmup(browser,mode)
       if(args.includes('--loading'))continue
     }
+    await run('queue',[844,390],true,async({page,click,step,state,key,act,press,menu,snap,reload})=>{
+      // Tap through the real canvas. The same tap must never activate a
+      // newly opened recruitment or cancellation button underneath it.
+      const tapPanel=async id=>{
+        const point=await page.evaluate(id=>{
+          const {width,height}=lab.api,{view}=lab.run.inspect()
+          const r=document.getElementById('board').getBoundingClientRect()
+          for(let y=height-50;y>=40;y-=10)for(let x=width*.41;x<width*.55;x+=5){
+            if(view.hit(x,y)===id)return [r.left+x*r.width/width,r.top+y*r.height/height]
+          }
+        },id)
+        assert.ok(point,id)
+        await page.touchscreen.tap(...point)
+        await step(0)
+      }
+      await click('barracks')
+      await tapPanel('train')
+      assert.equal((await state()).population.queued,0)
+      await menu('bulk-3');await menu('spear');await act('unit-sword')
+      await step(140)
+      await snap('training')
+      await tapPanel('production')
+      assert.equal(await page.locator('.productionList li').count(),4)
+      const percent=await page.locator('.workProgress').evaluate(el=>el.value)
+      assert(percent>20&&percent<40)
+      await press('[data-cmd=close]');await click('stable');await act('unit-scout')
+      await key('Shift+u')
+      assert.equal(await page.locator('.productionSite').count(),2)
+      await snap('all')
+      const food=(await state()).stock.food
+      await press('.productionSite:first-of-type [data-act^="cancel-"]')
+      assert.equal((await state()).stock.food,food+60)
+      await press('.productionSite [data-act^="locate-"]')
+      assert.equal((await state()).selection[0][1],'barracks')
+      await reload()
+      assert.equal((await state()).population.queued,4)
+      await step(1890)
+      assert.equal((await state()).population.queued,0)
+    })
+    await run('wall',[1280,800],false,async({page,step,act,menu,state,snap})=>{
+      await act('build');await menu('tab-城防');await menu('wall')
+      const before=await state()
+      const [first,last]=await page.evaluate(()=>{
+        const {view}=lab.run.inspect(),r=document.getElementById('board').getBoundingClientRect()
+        view.focus({x:49,y:51});lab.draw()
+        return [[45,48],[53,54]].map(([x,y])=>{
+          const p=view.screen({x,y})
+          return [r.left+p.x*r.width/lab.api.width,r.top+p.y*r.height/lab.api.height]
+        })
+      })
+      await page.mouse.move(...first);await page.mouse.down();await page.mouse.move(...last)
+      await step(0)
+      const planned=await page.evaluate(()=>{
+        const {ui}=lab.run.inspect()
+        return {cells:ui.wallCells.size,error:ui.error,path:ui.preview.map(v=>[v.x,v.y])}
+      })
+      assert.equal(planned.error,'')
+      assert.equal(planned.cells,9)
+      assert.deepEqual((await state()).building,before.building)
+      await snap('preview')
+      await page.mouse.up();await step(0)
+      assert.equal((await state()).stock.wood,before.stock.wood-54)
+      await step(3600)
+      assert.deepEqual(await page.evaluate(()=>lab.run.inspect().town.all(0,'wall').map(v=>[v.x,v.y])),planned.path)
+      await snap('built')
+    })
     await run('trackpad',[1400,855],false,async({page,click,step,state,key,press,menu,snap,point,reload,ready})=>{
       const start=await state()
       assert(!start.started)

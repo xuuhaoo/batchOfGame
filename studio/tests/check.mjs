@@ -202,6 +202,7 @@ async function testGame(browser, game) {
   // idle interval. Verify all declared textures before this suite reloads
   // the document. verify.mjs --loading exercises play while requests stall.
   async function checkTextures(page) {
+    if (game.intro) await page.locator('#startup').waitFor({state:'detached'})
     if (!game.atlases) return
     await page.waitForFunction(()=>!document.querySelector('#scene').getContext('webgl2') ||
       (typeof Humans!=='undefined'&&!document.querySelector('#load-models').content.childElementCount))
@@ -254,6 +255,7 @@ async function testGame(browser, game) {
       const url = pathToFileURL(index).href + (game.session||['stress','endless'].includes(label) ? '?check' : '')
       await page.goto(url, { waitUntil: 'load', timeout: 15000 })
       if ([...errors].some(e => e.startsWith(label + ' '))) throw Error('初始化失败')
+      await checkTextures(page)
       if(game.session){
         assert.equal(await page.locator('#round').innerText(),game.title)
         assert.equal(await page.locator('#levels,#restart,[data-mode]').count(),0)
@@ -261,7 +263,6 @@ async function testGame(browser, game) {
         await page.locator('#round').filter({ hasText: /第\s*1\s*关/ }).waitFor()
         await checkRound(page, 0)
       }
-      await checkTextures(page)
       await task(page)
       assert.equal(page.url(), url, '页面发生意外跳转')
       if (![...errors].some(e => e.startsWith(label + ' '))) report.checks.push(label)
@@ -315,6 +316,7 @@ async function testGame(browser, game) {
           await act('city');await controls(page)
           await press(cmd('close'))
           await page.reload()
+          await checkTextures(page)
           assert.deepEqual(await state(),[true,t,true])
           await act('map');await act('build');await controls(page)
           await ui('tab-城防');await ui('wall')

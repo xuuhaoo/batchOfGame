@@ -139,7 +139,7 @@ async function app(browser){
   page.on('console',m=>{if(m.type()==='error')errors.push(m.text())})
   page.on('request',r=>{if(!/^(file|data|blob):/.test(r.url()))errors.push(r.url())})
   await page.goto(entry)
-  await page.waitForFunction(()=>window.lab?.run?.stats().software||window.lab?.run?.stats().weapons,null,{timeout:20000})
+  await page.waitForFunction(()=>!document.querySelector('#startup')&&(window.lab?.run?.stats().software||window.lab?.run?.stats().weapons),null,{timeout:20000})
   await page.evaluate('window.pilot='+pilot.toString())
   await page.evaluate(installTests)
   return page
@@ -266,20 +266,21 @@ async function measureCharacters(page){
     }
     const s=lab.run.state
     const e=s.foes.find(q=>q.key==='g'&&q.variant===4)
-    const data={idle:[],run:[],enemy:[]}
+    const data={idle:[],run:[],enemy:[],pursuit:[]}
     for(let i=0;i<27;i++){
       const t=i/35
       data.idle.push(height('hero',BreachArt.soldierPose(s,t)))
       data.run.push(height('hero',BreachArt.soldierPose({...s,started:true},t)))
-      data.enemy.push(height('zombie',{x:e.x,y:.012,z:-e.d,scale:1.362,yaw:e.steer,kind:e.key,variant:e.variant,
-        t:t+e.phase,run:.72,hit:0,attack:.2+.45*(.5+.5*Math.sin(e.phase+t*2.37))}))
+      const enemy={x:e.x,y:.012,z:-e.d,scale:1.362,yaw:e.steer,kind:e.key,variant:e.variant,t:t+e.phase,hit:0}
+      data.enemy.push(height('zombie',{...enemy,run:0,attack:.32+.065*Math.sin(e.phase+t*1.3)}))
+      data.pursuit.push(height('zombie',{...enemy,run:.72,attack:.2+.45*(.5+.5*Math.sin(e.phase+t*2.37))}))
     }
     body.dispose()
     const summary=a=>({first:+a[0].toFixed(1),mean:+(a.reduce((x,y)=>x+y,0)/a.length).toFixed(1)})
     return Object.fromEntries(Object.entries(data).map(([k,v])=>[k,summary(v)]))
   })
-  for(const key of ['idle','run'])for(const field of ['first','mean']){
-    assert(Math.abs(sizes[key][field]/sizes.enemy[field]-1)<.09,'projected size '+JSON.stringify(sizes))
+  for(const [key,target] of [['idle','enemy'],['run','pursuit']])for(const field of ['first','mean']){
+    assert(Math.abs(sizes[key][field]/sizes[target][field]-1)<.09,'projected size '+JSON.stringify(sizes))
   }
   return sizes
 }
@@ -451,6 +452,7 @@ async function liveTouchAudio(browser){
       }
     })
     await page.goto(entry.split('?')[0])
+    await page.locator('#startup').waitFor({state:'detached'})
     const device=await page.context().newCDPSession(page)
     const send=(type,x=195)=>device.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y:701}]})
     await send('touchStart')
@@ -690,8 +692,8 @@ async function solve(page){
   }
 }
 
-// Hold the actual transport for each group. Hiding the canvas or waiting for
-// all resources before asserting startup would miss the original Pages bug.
+// Hold the actual transport for each group. Geometry must be in the first
+// visible frame, but the large optional textures must never block play.
 async function testLoading(browser){
   const page=await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'})
   const seen=[],delayed=new Map(),host='https://arcade.invalid/batchOfGame/05-arsenal-run/'
@@ -730,7 +732,7 @@ async function testLoading(browser){
     await page.goto(host+'index.html?check',{waitUntil:'commit'})
     await page.waitForFunction(()=>{
       const bar=document.querySelector('#startup progress')
-      return bar&&bar.value>0&&bar.value===bar.max-1
+      return bar&&bar.value>0&&bar.value<bar.max
     })
     assert(await page.locator('#startup').isVisible())
     assert.deepEqual(models,[],'必要脚本未完成时不应加载精细模型')
@@ -739,31 +741,41 @@ async function testLoading(browser){
     await page.locator('#startup [role=status]').filter({hasText:'失败'}).waitFor()
     if(shots)await page.screenshot({path:out+'startup-retry.png'})
     await page.locator('#startup button').click()
-    await page.waitForFunction(()=>window.lab?.run)
-    assert.equal(await page.locator('#startup').count(),0)
+    await page.waitForFunction(()=>window.lab?.run&&document.querySelector('#load-models').content.childElementCount===2)
     assert.equal(starts,2)
+    assert.deepEqual(models.slice().sort(),['humans.js','sculpt.js','weapons.js'])
+    assert(await page.locator('#startup').isVisible())
+    const progress=await page.locator('#startup progress').evaluate(bar=>bar.position)
+    assert(progress>.25&&progress<1)
+    await page.keyboard.press('Space')
+    await page.mouse.click(196,548)
     assert(await page.evaluate(()=>{
-      lab.run.down(216,630)
       lab.advance(24)
-      const stats=lab.run.stats()
-      return lab.run.state.time>.3&&stats.triangles>0&&!stats.weapons&&!stats.software
-    }),'WebGL 精细模型尚未到达时应可战斗')
-    await page.locator('#pause').click()
-    await page.locator('#sheet button').filter({hasText:'正在加载角色'}).waitFor()
+      const {state}=lab.run
+      return document.querySelector('#stage').inert&&!state.started&&state.time===0&&lab.run.stats().calls===0
+    }),'模型下载时保持进度页，隔离战场操作')
     delayed.get('weapons')()
-    const retry=page.locator('#sheet button').filter({hasText:'重试加载角色'})
+    const retry=page.locator('#startup button').filter({hasText:'重试'})
     await retry.waitFor()
+    assert(await page.locator('#startup progress').evaluate(bar=>bar.position)>progress)
     assert.deepEqual(seen,[],'模型尚未到齐时不应请求贴图')
     await retry.click()
-    await page.locator('#sheet [data-cmd=cast]').waitFor()
+    await page.locator('#startup').waitFor({state:'detached'})
     assert.deepEqual(models.sort(),['humans.js','sculpt.js','sculpt.js','weapons.js'],'只重试失败的模型文件')
-    await page.locator('#sheet [data-cmd=close]').click()
+    assert.equal(starts,2)
+    assert(await page.evaluate(()=>{
+      const {state}=lab.run,stats=lab.run.stats()
+      const a=BreachArt.soldierPose(state,0),b=BreachArt.soldierPose(state,1)
+      return !document.querySelector('#stage').inert&&state.actors&&stats.weapons&&stats.triangles>0&&
+        !state.started&&!state.time&&!state.shots.length&&!a.run&&!b.run&&!a.recoil&&a.aimPitch!==b.aimPitch
+    }),'第一帧已绘制完整人物与武器，待机时站立抬枪')
+    if(shots)await page.screenshot({path:out+'startup-real.png'})
     await waitFor('combat')
     assert.deepEqual(seen,['combat'])
+    await page.keyboard.press('Space')
     assert(await page.evaluate(()=>{
-      if(lab.run.state.time<.3||!lab.run.stats().weapons)return false
-      lab.advance(45)
-      return lab.run.state.time>.5&&lab.run.stats().triangles>0&&!HERO_ART.combat
+      lab.advance(54)
+      return lab.run.state.time>.85&&lab.run.stats().triangles>0&&!HERO_ART.combat&&BreachArt.soldierPose(lab.run.state,1).run===1
     }),'首批贴图尚未到达时应可操作并显示角色')
     delayed.get('combat')()
     await waitFor('infected')
@@ -801,7 +813,7 @@ async function testLoading(browser){
     await page.locator('#armory[open]').waitFor()
     assert.equal(armoryRequests,2,'试射场已加载后不应重复请求')
     assert.deepEqual(faults,[])
-    console.log('启动进度和重试、模型挂起开战、单文件补载、贴图超时与迟到、单图 404、切关复用、试射场预热和失败重试通过')
+    console.log('启动进度与重试、模型未到时隔离输入、单文件补载、首帧完整人物、待机与开战、贴图超时与迟到、单图 404、切关复用、试射场预热和失败重试通过')
   }finally{
     for(const resume of delayed.values())resume()
     await page.close()

@@ -309,8 +309,108 @@ test('默认选址不会封住主城采集者，村民能走出果丛',()=>{
   assert.ok(map.reachable({...orchard,side:0},exit,.7),'果丛出口被封')
   for(const u of workers)assert.ok(map.reachable(u,exit,.7),'村民被困 '+u.id)
   army.order(workers,exit)
-  g.tick(24)
-  assert.ok(workers.every(u=>g.FrostMap.dist(u,exit)<6))
+  // A villager who arrived early may already have left to work again.
+  const waiting=new Set(workers)
+  for(let i=0;i<120&&waiting.size;i++){
+    g.tick(.2)
+    for(const u of waiting)if(u.job!=='move'&&g.FrostMap.dist(u,exit)<2.5)waiting.delete(u)
+  }
+  assert.deepEqual([...waiting].map(u=>u.id),[],'村民未在 24 秒内抵达集合点')
+})
+
+test('开局闲民和新训练的村民会主动采集并实际卸货',()=>{
+  const g=headless(),{s,town}=g
+  const villagers=()=>s.units.filter(u=>!u.side&&u.type==='villager')
+  const original=villagers(),idle=original.find(u=>!u.job)
+  assert.ok(idle)
+  g.action('start')
+  assert.ok(town.queue(g.findHome(0),'train','villager'))
+  g.tick(10)
+  const recruit=villagers().find(u=>!original.includes(u))
+  assert.ok(recruit)
+  const carriers=[idle,recruit]
+  for(const u of carriers){
+    assert.equal(u.job,'gather')
+    assert.ok(g.get(u.target)?.stock>0)
+  }
+  const loaded=new Set(),unloaded=new Set()
+  for(let i=0;i<150&&unloaded.size<carriers.length;i++){
+    g.tick(.2)
+    for(const u of carriers){
+      if(u.load>0&&u.returning)loaded.add(u)
+      if(loaded.has(u)&&u.load===0&&u.job==='gather')unloaded.add(u)
+    }
+  }
+  assert.equal(unloaded.size,2,'两名村民都应完成一次返仓并继续采集')
+})
+
+test('背石返仓途中改派抢修，读档后继续交货，施工完毕再回原矿',()=>{
+  const g=headless()
+  g.action('start')
+  const miner=g.s.units.find(u=>!u.side&&u.type==='villager'&&g.get(u.target)?.kind==='stone')
+  const mine=miner.target,mill=g.town.all(0,'mill')[0]
+  for(let i=0;i<100&&!miner.returning;i++)g.tick(.1)
+  assert.ok(miner.returning&&miner.load>0)
+  const load=miner.load
+  g.army.harm(mill,mill.max*.55,1,'cannon')
+  g.town.assignGroup([miner],[mill],'repair')
+  g.tick(1)
+  const h=g.reopen(),worker=h.get(miner.id),site=h.get(mill.id)
+  assert.equal(worker.job,'repair')
+  for(let i=0;i<300&&worker.job==='repair';i++)h.tick(1/15)
+  assert.equal(site.hp,site.max)
+  assert.equal(site.fire,0)
+  assert.deepEqual([worker.job,worker.target,worker.kind,worker.load,worker.returning],['gather',mine,'stone',load,true])
+  const collected=h.s.factions[0].collected
+  const before=collected.stone
+  for(let i=0;i<100&&worker.load>0;i++)h.tick(.1)
+  assert.equal(worker.load,0)
+  assert.ok(collected.stone>=before+load)
+  const [house]=h.town.place(0,[h.town.locate('house',0,h.map.home[0])],[worker])
+  assert.equal(worker.job,'build')
+  h.tick(20)
+  assert.ok(house.built)
+  assert.deepEqual([worker.job,worker.target],['gather',mine])
+})
+
+test('关闭自动分工后新村民不接活，重新开启时闲民抢修、续建，手动停工者留守',()=>{
+  const g=headless(),{s,town,army}=g
+  g.action('menu');g.choose('autoWork')
+  assert.equal(s.autoWork,false)
+  g.action('start')
+  g.action('idle')
+  const stopped=g.get(s.selected[0]),mill=town.all(0,'mill')[0]
+  const [site]=town.place(0,[town.locate('house',0,g.map.home[0])],[stopped])
+  g.tick(.65)
+  g.action('stop')
+  const progress=site.work
+  assert.ok(progress>0&&!site.built)
+  army.harm(mill,mill.max*.55,1,'cannon')
+  const next=s.next
+  assert.ok(town.queue(g.findHome(0),'train','villager'))
+  g.tick(12)
+  const recruit=s.units.find(u=>u.id>=next&&!u.side&&u.type==='villager')
+  assert.ok(recruit&&!recruit.job)
+  assert.equal(site.work,progress)
+  assert.ok(mill.hp<mill.max*.5)
+  g.key('KeyO');g.choose('autoWork')
+  assert.equal(s.autoWork,true)
+  const builders=new Set()
+  let repaired=false
+  for(let i=0;i<200;i++){
+    g.tick(.2)
+    assert.ok(!stopped.job,'自动派工覆盖了玩家停工令')
+    if(recruit.job==='repair'&&recruit.target===mill.id)repaired=true
+    for(const u of s.units)if(!u.side&&u.job==='build'&&u.target===site.id)builders.add(u)
+  }
+  assert.ok(repaired&&builders.size>0,'闲民应优先救火，其他村民可并行接手工地')
+  for(const u of builders)assert.equal(u.job,'gather')
+  assert.equal(mill.hp,mill.max)
+  assert.ok(site.built)
+  assert.equal(recruit.job,'gather')
+  g.action('resumeWork')
+  g.tick(2)
+  assert.equal(stopped.job,'gather')
 })
 
 test('人口满额后失去民居和所有村民仍能恢复建设，后援按整队预留人口',()=>{
@@ -364,6 +464,10 @@ test('连续筑墙、升级、改门，封闭区域的城门完工立刻开放�
   const ram=army.spawn(1,'ram',{x:wall.x+1,y:wall.y-3})
   const before=wall.hp
   army.order([ram],wall,'attack')
+  g.tick(4)
+  assert.equal(wall.hp,before,'保护期内城门应安全')
+  army.callWave()
+  army.order([ram],wall,'attack')
   g.tick(9)
   assert.ok(wall.hp<before)
   army.harm(wall,5000,1,'cannon')
@@ -385,6 +489,146 @@ test('连续筑墙、升级、改门，封闭区域的城门完工立刻开放�
   h.army.order([u],out)
   h.tick(5)
   assert.ok(h.FrostMap.dist(u,out)<.6)
+})
+
+test('本土磨坊遭袭时，警戒中的远处骑兵、步兵和弓手会驰援并在战后归位',()=>{
+  for(const type of ['knight','sword','archer']){
+    const g=headless(),{town,army,s,FrostMap:{dist}}=g
+    g.action('start')
+    army.callWave()
+    s.ai.next=-1
+    // Isolate a real attack outside both the town center's range and the
+    // defender's ordinary acquisition radius. No other defender is nearby.
+    const mill=town.building(0,town.footprint('mill',18,54),true)
+    const enemy=army.spawn(1,'sword',{x:16,y:54})
+    const guard=army.spawn(0,type,{x:6,y:54}),post={x:guard.x,y:guard.y}
+    army.order([enemy],mill,'attack')
+    g.tick(1)
+    assert.ok(mill.hp<mill.max&&army.visible(enemy))
+    g.tick(7)
+    assert.ok(enemy.hp<enemy.max,type+' 未回击可见的袭击者')
+    g.tick(18)
+    assert.ok(enemy.hp===0&&mill.hp>0,type+' 未能保住磨坊')
+    assert.ok(dist(guard,post)<2,type+' 战后未归位')
+  }
+})
+
+test('敌方远射触发驰援时，保留手动行军队列、坚守与停火命令',()=>{
+  const g=headless(),{town,army,s,FrostMap:{dist}}=g
+  g.action('start')
+  army.callWave()
+  s.ai.next=-1
+  const mill=town.building(0,town.footprint('mill',18,54),true)
+  const enemy=army.spawn(1,'archer',{x:14,y:54})
+  const [march,hold,passive]=['knight','sword','lancer'].map((t,i)=>army.spawn(0,t,{x:6,y:53+i}))
+  army.spawn(0,'knight',{x:6,y:56})
+  hold.stance=2;passive.stance=3
+  const end={x:10,y:43}
+  army.order([march],{x:6,y:43})
+  army.order([march],end,'move',0,true)
+  army.order([enemy],mill,'attack')
+  g.tick(2)
+  assert.ok(mill.hp<mill.max)
+  assert.ok(march.y<50&&march.commands.length===1)
+  assert.deepEqual([hold.x,hold.y,passive.x,passive.y],[6,54,6,55])
+  g.tick(3)
+  assert.ok(dist(march,end)<1.5,'第二段行军命令被打断')
+  assert.equal(enemy.hp,0,'待命骑兵未回击远射的敌兵')
+})
+
+test('陆军与快船持续攻击指定目标，附近诱饵和远处求援不能抢单，目标被摧毁后再执行 Shift 队列',()=>{
+  for(const type of ['spear','galley']){
+    const g=headless(),{town,army,s,map}=g
+    g.action('start')
+    army.callWave()
+    s.ai.next=-1
+    const y=type==='galley'?Math.round(map.river(10))+3:54
+    const target=town.building(1,town.footprint('mill',10,y),true)
+    const mill=town.building(0,town.footprint('mill',18,y),true)
+    const raider=army.spawn(1,'sword',{x:16,y})
+    const unit=army.spawn(0,type,{x:6,y})
+    const bait=unit.boat?'galley':'sword'
+    const second=army.spawn(1,bait,{x:5,y}),near=army.spawn(1,bait,{x:7,y:y-1})
+    second.stance=near.stance=3
+    army.reveal()
+    assert.ok([target,raider,second,near].every(v=>army.visible(v)))
+    army.order([unit],target,'attack')
+    army.order([unit],second,'attack',0,true)
+    army.order([raider],mill,'attack')
+    for(let i=0;i<60;i++){
+      g.tick(.2)
+      assert.equal(unit.job,'attack')
+      assert.equal(unit.target,target.id)
+      assert.equal(unit.focus,target.id)
+      assert.equal(unit.commands.length,1)
+      assert.ok(!unit.response)
+    }
+    assert.ok(s.time>10&&mill.hp<mill.max&&target.hp>0&&target.hp<target.max)
+    assert.equal(near.hp,near.max)
+    assert.equal(second.hp,second.max)
+    army.harm(target,9999,0,'cannon')
+    g.tick(3)
+    assert.equal(target.hp,0)
+    assert.equal(unit.target,second.id)
+    assert.equal(unit.commands.length,0)
+    assert.ok(second.hp<second.max)
+    assert.equal(near.hp,near.max)
+  }
+})
+
+test('陆军与快船停下或抵达后十秒内不被自动追击拉走，之后恢复警戒',()=>{
+  for(const type of ['sword','galley'])for(const command of ['stop','move']){
+    const g=headless(),{town,army,s,map,FrostMap:{dist}}=g
+    g.action('start')
+    army.callWave()
+    s.ai.next=-1
+    const y=type==='galley'?Math.round(map.river(18))+3:54
+    const mill=town.building(0,town.footprint('mill',18,y),true)
+    const raider=army.spawn(1,'sword',{x:16,y})
+    const stop=command==='stop',unit=army.spawn(0,type,{x:stop?8:4,y})
+    const bait=army.spawn(1,type,{x:stop?9:unit.boat?14:11,y})
+    bait.stance=3
+    const post={x:8,y:unit.boat?map.river(8):y}
+    army.reveal()
+    if(stop)army.order([unit],bait,'attack')
+    army.order([unit],post,command)
+    for(let i=0;i<360&&unit.job==='move';i++)g.tick(1/60)
+    assert.ok(!unit.job&&(stop||dist(unit,post)<.5))
+    const arrived=s.time,anchor={x:unit.x,y:unit.y}
+    army.order([raider],mill,'attack')
+    for(let i=0;i<660&&s.time-arrived<10;i++){
+      assert.ok(dist(unit,anchor)<.1&&!unit.response,type+' 在 '+command+' 后被拉去追击')
+      if(stop)assert.equal(bait.hp,bait.max,'停止命令没有中止自动开火')
+      g.tick(1/60)
+    }
+    assert.ok(s.time-arrived>=10&&mill.hp<mill.max)
+    g.tick(4)
+    assert.ok(bait.hp<bait.max||dist(unit,anchor)>1,type+' 未恢复警戒')
+  }
+})
+
+test('新攻击命令立即覆盖停令，野战炮与重炮舰在地图边缘也能拉开距离打击指定近敌',()=>{
+  for(const type of ['cannon','warship']){
+    const g=headless(),{army,s,map,FrostMap:{dist}}=g
+    g.action('start')
+    army.callWave()
+    s.ai.next=-1
+    const y=type==='warship'?map.river(1):54
+    const gun=army.spawn(0,type,{x:1,y}),min=gun.boat?3:2.5
+    const target=army.spawn(1,gun.boat?'warship':'knight',{x:2,y})
+    const bait=army.spawn(1,gun.boat?'galley':'sword',{x:7,y})
+    target.stance=bait.stance=3
+    gun.stance=2
+    army.order([gun],gun,'stop')
+    g.tick(.3)
+    assert.ok(army.visible(target)&&dist(gun,target)<min)
+    assert.ok(army.visible(bait)&&dist(gun,bait)<=army.reach(gun))
+    army.order([gun],target,'attack')
+    g.tick(4)
+    assert.equal(gun.target,target.id)
+    assert.ok(dist(gun,target)>=min&&target.hp<target.max)
+    assert.equal(bait.hp,bait.max)
+  }
 })
 
 test('烽火台联动、灭火抢修、兵种克制、冲锋与舰炮岸轰',()=>{
@@ -461,12 +705,59 @@ test('收网与加工、运兵船在途存档、沉船不伤及尚未登船的�
   }
 })
 
+test('标准开局留出十分钟，临近结束切档保留免费延长期，手动接敌后读档不再保护',()=>{
+  const g=headless(),{s,army}=g
+  assert.equal(s.ai.next,600)
+  g.key('KeyD');g.choose('extend')
+  assert.equal(s.ai.next,900)
+  assert.equal(s.factions[0].stock.gold,255)
+  assert.equal(s.started,false)
+  g.action('start')
+  g.tick(590)
+  assert.equal(s.ai.wave,0)
+  assert.equal(s.stats.losses,0)
+  assert.ok(!s.units.some(u=>u.side&&(u.scouting||u.wave||u.boat&&u.type!=='boat')))
+  assert.ok(s.buildings.filter(b=>!b.side).every(b=>b.hp===b.max))
+  army.difficulty(3)
+  assert.ok(s.ai.next-s.time>=299.99)
+  army.difficulty(1)
+  const h=g.reopen()
+  assert.equal(h.s.ai.truce,900)
+  h.key('KeyD');h.choose('challenge')
+  const k=h.reopen()
+  assert.equal(k.s.ai.opening,false)
+  k.tick(4)
+  const party=k.s.units.filter(u=>u.side&&u.wave)
+  assert.equal(party.length,3)
+  assert.ok(party.every(u=>k.FrostDefense.units[u.type].age===1))
+})
+
+test('旧版开局读档撤回越河敌军，保留王城和战绩，重复读档不重置时钟',()=>{
+  const g=headless()
+  g.action('start')
+  g.army.callWave()
+  g.tick(15)
+  assert.ok(g.s.ai.active.length)
+  delete g.s.ai.opening
+  const restored=g.reopen()
+  assert.equal(restored.s.ai.next,600)
+  assert.equal(restored.s.ai.active.length,0)
+  assert.ok(!restored.s.shots.some(p=>p.side))
+  assert.ok(!restored.s.units.some(u=>u.side&&(u.wave||u.scouting)))
+  assert.deepEqual({...restored.s.stats},{...g.s.stats})
+  restored.tick(10)
+  const again=restored.reopen()
+  assert.equal(again.s.ai.next,600)
+  assert.equal(again.s.time,restored.s.time)
+})
+
 test('四档难度改变预警与出兵强度，派兵后切换难度保留军队，停战撤兵',()=>{
   let delay=Infinity,strength=0
   for(const d of [0,1,2,3]){
     const g=headless(),{army,s,town}=g
     g.action('start')
     army.difficulty(d)
+    assert.equal(s.ai.truce,[900,600,360,240][d])
     assert.ok(s.ai.next<delay)
     delay=s.ai.next
     army.callWave()
@@ -500,10 +791,14 @@ test('困难 AI 能跳过无法维修的箭楼',()=>{
   assert.ok(s.time>5&&tower.hp>0)
 })
 
-test('战船在无交火的河道离港巡逻',()=>{
+test('开局战船留港，主动接敌后才离港巡逻',()=>{
   const g=headless(),{town,army}=g
   g.action('start')
   const port=town.all(1,'dock')[0],ship=army.spawn(1,'ballista',port)
+  g.tick(10)
+  assert.equal(ship.job,null)
+  assert.equal(ship.focus,0)
+  army.callWave()
   let farthest=0
   for(let i=0;i<12;i++){
     g.tick(1)

@@ -10,14 +10,14 @@ const FrostMap=(()=>{
     {name:'铁骑领',tag:'骑战与机动',detail:'骑兵生命提高 20%，骑兵训练快 30%，骑哨多看 2 格。'}
   ]
   const difficulties=[
-    {name:'休闲',first:1.6,gap:1.48,size:.7,warning:24,think:5,detail:'准备时间充裕，单路试探，遇到顽强抵抗就撤退。'},
-    {name:'标准',first:1,gap:1,size:1,warning:18,think:3,detail:'骑哨侦察，步射协同，选择较薄弱的桥头。'},
-    {name:'困难',first:.78,gap:.81,size:1.22,warning:14,think:2,detail:'侦察后换路，绕袭采集点，派护卫掩护攻城器械。'},
-    {name:'统帅',first:.62,gap:.67,size:1.44,warning:11,think:1.3,detail:'抢占据点，多路佯攻，针对主力兵种调整编队。'}
+    {name:'休闲',first:1.5,gap:1.7,size:.7,warning:48,think:5,detail:'准备时间充裕，单路试探，遇到顽强抵抗就撤退。'},
+    {name:'标准',first:1,gap:1.25,size:1,warning:36,think:3,detail:'骑哨侦察，步射协同，选择较薄弱的桥头。'},
+    {name:'困难',first:.6,gap:.9,size:1.22,warning:24,think:2,detail:'侦察后换路，绕袭采集点，派护卫掩护攻城器械。'},
+    {name:'统帅',first:.4,gap:.72,size:1.44,warning:16,think:1.3,detail:'抢占据点，多路佯攻，针对主力兵种调整编队。'}
   ]
   // A single persistent valley. Hostile settlements can relocate after
   // defeat. Neither bank nor trade routes are re-rolled on page reload.
-  const valley={title:'冬河王城',width:86,height:68,lanes:5,seed:15403,enemy:2,first:185,gap:115}
+  const valley={title:'冬河王城',width:86,height:68,lanes:5,seed:15403,enemy:2,first:600,gap:115}
   const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)
   function range(a,b){
     const k=b.size?b.size/2:0

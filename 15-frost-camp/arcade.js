@@ -52,7 +52,7 @@ const Art = (()=>{
  return {clamp,mix,PI,tau,rng,fill,rect,oval,dot,path,line,grad,rad,txt,star,pill,bar,ring,arrow,hand,layer}
 })()
 const Game=(()=>{
- const $=id=>document.getElementById(id), c=$('board').getContext('2d'),sheet=$('sheet'),query=new URLSearchParams(location.search)
+ const $=id=>document.getElementById(id),stage=$('stage'),c=$('board').getContext('2d'),sheet=$('sheet'),query=new URLSearchParams(location.search)
  const {clamp,txt,dot,star,rect}=Art, {id,saveVersion='1'}=document.body.dataset
  const saveKey='seven.isles.'+id+'.'+saveVersion
  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -92,14 +92,16 @@ const Game=(()=>{
  // Load only groups declared in the game's HTML. Concurrent callers share
  // one request and failed scripts remain in the template for the next try.
  const loading=new Map()
- function loadScripts(name,priority='low'){
+ function loadScripts(name,priority='low',report){
   if(!loading.has(name)){
-   const pending=$('load-'+name).content
+   const template=$('load-'+name),pending=template.content
+   const total=Number(template.dataset.count??=pending.childElementCount)
+   report?.(total-pending.childElementCount,total)
    const tasks=Array.from(pending.querySelectorAll('script'),source=>new Promise(resolve=>{
     const script=document.importNode(source,true)
     script.fetchPriority=priority
     const finish=()=>{script.remove();resolve()}
-    script.onload=()=>{source.remove();finish()}
+    script.onload=()=>{source.remove();report?.(total-pending.childElementCount,total);finish()}
     script.onerror=finish
     document.head.append(script)
    }))
@@ -166,7 +168,6 @@ const Game=(()=>{
  let width=432,height=800
  function resize(){
    const w=window.innerWidth,h=window.innerHeight,desk=w>=650&&h>=640
-   const stage=$('stage')
    if(cfg.viewport){
      ;({width,height}=cfg.viewport(w,h))
      stage.style.width=width+'px'
@@ -201,7 +202,7 @@ const Game=(()=>{
     if(item.name){e.setAttribute('aria-label',item.name);e.title=item.name}
     if(item.id)e.dataset.action=item.id
     if(item.pressed!==undefined)e.setAttribute('aria-pressed',item.pressed)
-    e.onclick=()=>{if(sheet.open||ending)return;wake();sfx('tap');item.run?.()}
+    e.onclick=()=>{if(stage.inert||sheet.open||ending)return;wake();sfx('tap');item.run?.()}
     panel.append(e)
    }
  }
@@ -397,7 +398,7 @@ const Game=(()=>{
   return [clamp((e.clientX-r.left)*width/r.width,0,width),clamp((e.clientY-r.top)*height/r.height,0,height)]
  }
  function down(e){
-   if(held!==null||e.button!==0||ending||sheet.open)return
+   if(stage.inert||held!==null||e.button!==0||ending||sheet.open)return
    wake();lastClick='mouse';held=e.pointerId
    $('board').setPointerCapture(held)
    round.down?.(...eventXY(e),e)
@@ -419,7 +420,7 @@ const Game=(()=>{
  // Pixel wheel deltas pan the canvas. Chrome and Firefox send pinches as
  // Ctrl+wheel, while Safari provides the cumulative gesture scale.
  function gesture(e){
-  if(!round?.gesture||sheet.open||ending||e.metaKey)return
+  if(stage.inert||!round?.gesture||sheet.open||ending||e.metaKey)return
   e.preventDefault()
   if(e.type==='gestureend'){gestureScale=0;return}
   if(e.type==='gesturestart'){gestureScale=e.scale||1;return}
@@ -441,7 +442,7 @@ const Game=(()=>{
   }
  }
  function onKey(e){
-  if(ending||e.metaKey)return
+  if(stage.inert||ending||e.metaKey)return
   if(round?.shortcut?.(e,sheet)){
     e.preventDefault()
     if(!e.repeat){wake();lastClick='key'}
@@ -458,7 +459,7 @@ const Game=(()=>{
   else round.key?.(e.code)
  }
  function tick(dt){
-   if(sheet.open)return
+   if(stage.inert||sheet.open)return
    now+=dt;toastDuration-=dt
    if(toastDuration<=0&&$('toast').hasAttribute('data-show'))$('toast').removeAttribute('data-show')
    if(!ending)round.step?.(dt)
@@ -481,7 +482,7 @@ const Game=(()=>{
  }
  function loop(t){
    requestAnimationFrame(loop)
-   if(sheet.open||document.hidden){previous=t;return}
+   if(stage.inert||sheet.open||document.hidden){previous=0;return}
    const lapse=previous?Math.min(.09,(t-previous)/1000):0
    previous=t;offset+=lapse*speed
    while(offset>=1/60){offset-=1/60;tick(1/60)}
@@ -500,17 +501,24 @@ const Game=(()=>{
   sheet.addEventListener('cancel',e=>{e.preventDefault();close()})
   window.addEventListener('resize',resize);resize()
   board.onpointerdown=down;board.onpointermove=move;board.onpointerup=board.onpointercancel=board.onlostpointercapture=up
+  // The canvas already handles taps on pointerup. A synthesized click can
+  // otherwise activate a button in a dialog just opened under the finger.
+  board.addEventListener('touchend',e=>{if(e.cancelable)e.preventDefault()},{passive:false})
   board.oncontextmenu=e=>e.preventDefault()
   for(const event of ['wheel','gesturestart','gesturechange','gestureend'])board.addEventListener(event,gesture,{passive:false})
   window.addEventListener('keydown',onKey);window.addEventListener('keyup',e=>keys.delete(e.code))
   window.addEventListener('blur',clearInput)
   window.addEventListener('pagehide',()=>round?.flush?.())
-  document.addEventListener('visibilitychange',()=>{if(document.hidden){round?.flush?.();clearInput();if(round?.active?.()&&!sheet.open&&!ending)pause()}previous=0})
+  document.addEventListener('visibilitychange',()=>{if(document.hidden&&!stage.inert){round?.flush?.();clearInput();if(round?.active?.()&&!sheet.open&&!ending)pause()}previous=0})
   const requested=Math.trunc(Number(query.get('level'))||0)
   const n=Math.trunc(Number(query.get('endless'))||0)
   const mode=query.get('mode')
   const resume=cfg.session?0:mode==='endless'&&cfg.endless?challengeIndex(storage.challenge||1):mode==='campaign'?clamp(storage.campaign||0,0,cfg.levels.length-1):(storage.current??0)
   load(cfg.builder&&query.get('build')==='1'?-1:cfg.endless&&n>0?challengeIndex(n):requested>0?requested-1:resume)
+  // Each game owns its first scene dependencies. The document owns the
+  // startup UI, and holds the simulation and input until that scene is drawn.
+  const startup=$('startup')
+  if(startup)startup.prepare=round.prepare
   if(test){
     window.lab={cfg,api,load,get spec(){return spec},get run(){return round},get end(){return ending},get sheet(){return sheet.className},
      advance(n=1,render=true){for(let j=0;j<n;j++)tick(1/60);if(render)draw()},draw}

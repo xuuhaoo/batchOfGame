@@ -376,6 +376,7 @@ async function smokePage(browser, {path, game, single}, software) {
     })
     await page.goto(url + (game ? '?check&level=2' : ''))
     assert(!errors.length, errors.join('\n'))
+    if (game?.intro) await page.locator('#startup').waitFor({state:'detached'})
     if (game?.atlases && !software) await page.waitForFunction(()=>lab.run.stats().weapons)
     if (game?.onDemand?.scene && !software) await page.waitForFunction(()=>lab.run.inspect().visual==='WebGL')
     await page.evaluate(async ({id,webgl,software,art,session}) => {
@@ -421,6 +422,7 @@ async function smokePage(browser, {path, game, single}, software) {
         await page.locator('[data-action=start]').click()
         await page.evaluate(()=>lab.advance(480))
         await page.goto(url+'?check')
+        await page.locator('#startup').waitFor({state:'detached'})
         assert(await page.evaluate(()=>lab.run.active()&&lab.run.inspect().s.time>=7.9))
         assert.equal(await page.locator('#levels,#restart').count(),0)
       }else{

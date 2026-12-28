@@ -6,7 +6,15 @@ const FrostView=(()=>{
   const D=.692,angle=.227,co=Math.cos(angle),sn=Math.sin(angle)
   const col=['#1d65a0','#a82d20'],light=['#94d8ff','#ffad90']
   const gold='#efd098',ivory='#f9edce',muted='#bdc2b8',cream='#fff3d3'
-  const sheets={p:'camp',a:'army',t:'town',c:'citadel',h:'cavalry',r:'ranged',f:'fleet',d:'wreck'},images={}
+  // Sheet, columns, rows and optional foot pivot within one frame. Portraits
+  // and battlefield figures share the same frame numbers and crop.
+  const sheets={
+    p:['camp',4,3],a:['army',4,4],t:['town',4,4],c:['citadel',4,4],f:['fleet',4,4],d:['wreck',4,4],
+    s:['stride',6,4,.5,.92],l:['labor',5,4,.5,.92],i:['infantry',6,4,.61,.92],
+    h:['cavalry',4,8,.5,.92],r:['ranged',4,4,.58,.92],v:['advance',6,4,.5,.92],m:['support',6,4,.5,.92],
+    b:['standards',4,4,.125,.9375]
+  }
+  const images={}
   function label(c,text,x,y,size=14,color=ivory,align='center',max=800,weight=650,outline=''){
     c.font=weight+' '+size+'px "Iowan Old Style",Georgia,"Songti SC","STSong","SimSun",serif'
     c.textBaseline='middle';c.textAlign=align
@@ -25,37 +33,6 @@ const FrostView=(()=>{
     rect(c,x,y,w,h,1,'#142027','#574834',.9)
     const fill=clamp(p,0,1)*(w-2)
     if(fill>0){rect(c,x+1,y+1,fill,h-2,0,color);line(c,x+1,y+1.3,x+1+fill,y+1.3,'#ffffff4d',.8)}
-  }
-  function fallback(c,code,x,y,w){
-    if(code[0]==='a'){
-      oval(c,x,y-w*.28,w*.135,w*.26,'#3e566b','#dcb565')
-      dot(c,x,y-w*.55,w*.1,'#bd946d')
-      return
-    }
-    if(code==='p4'||code==='p5'){
-      for(let i=0;i<3;i++){
-        const z=y-i*w*.17,k=w*(.33-i*.06)
-        path(c,[x-k,z,x,z-w*.59,x+k,z],'#334d44','#c6d8df',1.4)
-      }
-      return
-    }
-    rect(c,x-w*.3,y-w*.37,w*.6,w*.37,0,'#796856','#3b3833')
-    path(c,[x-w*.36,y-w*.37,x-w*.12,y-w*.59,x+w*.15,y-w*.6,x+w*.38,y-w*.37],'#e9f1f2','#626467')
-    rect(c,x-w*.075,y-w*.21,w*.15,w*.2,0,'#483726')
-  }
-  function sprite(c,code,x,y,w,flip=false,h=w){
-    const a=images[sheets[code[0]]],i=+code.slice(1)
-    if(!a){
-      const temp={h:i<4?'a8':'a9',r:i<4?'a6':i<12?'a7':'a14',f:'a15',d:'p6'}[code[0]]
-      if(temp)sprite(c,temp,x,y,w,flip,h)
-      else fallback(c,code,x,y,w)
-      return
-    }
-    const sw=a.naturalWidth/4,sh=a.naturalHeight/(code[0]==='p'?3:4)
-    const inset=2,dx=Math.floor(sw*(i%4))+inset,dy=Math.floor(sh*Math.floor(i/4))+inset
-    if(flip){c.save();c.translate(x,y);c.scale(-1,1);x=0;y=0}
-    c.drawImage(a,dx,dy,sw-2*inset,sh-2*inset,x-w*.5,y-h,w,h)
-    if(flip)c.restore()
   }
   function create(g){
     const {api,s,spec,map,ui,army,town,realm}=g
@@ -78,13 +55,37 @@ const FrostView=(()=>{
       if(x>1.6&&x<w-2&&y>1.25&&y<h-2||Math.abs(y-map.river(x))<2.25)continue
       thickets.push({x,y,size:.85+rand()*1.8})
     }
-    // Warm the next likely sheets while villagers walk/build, barracks
-    // train and merchants travel. This queue belongs to the view, so a slow
-    // network never delays construction, production or the simulation clock.
+    // The covered first draw lists the actual visible art, including restored
+    // armies, damage and toolbar portraits. No second copy of scene rules.
+    const required=new Set()
     const waiting=new Map(),pending=new Map(),errors=new Map()
     const sources=new Map([...stage.querySelectorAll('template[id^="art-"]')].map(t=>[t.id.slice(4),t.content.firstElementChild]))
     const idle=window.requestIdleCallback?.bind(window)
     let wakeTimer=0,idleJob=0,started=false
+    function imageFor(key){
+      if(!started)required.add(key)
+      else if(!images[key]&&!pending.has(key)&&!errors.has(key))load(key)
+      return images[key]
+    }
+    function sprite(c,code,x,y,w,flip=false,feet=false){
+      const [key,cols,rows,ax=.5,ay=.92]=sheets[code[0]],i=+code.slice(1)
+      const a=imageFor(key)
+      if(!a){
+        if(!started)return
+        // Only newly encountered art on slow connections can need a stand-in.
+        // Reuse the matching portrait while its action frames are on the way.
+        const temp={h:i%16<4?'a8':'a9',r:i<4?'a6':i<12?'a7':'a14',f:'a15',d:'p6',
+          s:'a0',l:'s0',i:i<12?'a4':'a5',v:'r'+(Math.floor(i/6)*4),m:i<6?'a10':i<12?'a11':i<18?'a2':'s0'}[code[0]]
+        if(temp)sprite(c,temp,x,y,w,flip,feet)
+        return
+      }
+      const sw=a.naturalWidth/cols,sh=a.naturalHeight/rows
+      const inset=2,dx=Math.floor(sw*(i%cols))+inset,dy=Math.floor(sh*Math.floor(i/cols))+inset
+      if(flip){c.save();c.translate(x,y);c.scale(-1,1);x=0;y=0}
+      const pivot=key==='cavalry'&&i>=16&&i%8>=4?.56:key==='standards'&&i>=12?.5:ax
+      c.drawImage(a,dx,dy,sw-2*inset,sh-2*inset,x-w*(feet?pivot:.5),y-w*(feet?ay:1),w,w)
+      if(flip)c.restore()
+    }
     function load(key,priority='high'){
       if(images[key]||isGone)return Promise.resolve(images[key])
       if(pending.has(key)){
@@ -107,7 +108,7 @@ const FrostView=(()=>{
         },30000)
         img.onerror=()=>{clearTimeout(timeout);resolve(null)}
         img.onload=async()=>{
-          try{await img.decode()}catch{}
+          try{await img.decode?.()}catch{clearTimeout(timeout);resolve(null);return}
           clearTimeout(timeout)
           resolve(img.naturalWidth?img:null)
         }
@@ -117,18 +118,47 @@ const FrostView=(()=>{
         if(isGone)return null
         if(ready){
           images[key]=ready;errors.delete(key)
-          portraits(document.getElementById('sheet'));portraits(toolbar)
-          api.draw()
+          if(started){
+            portraits(document.getElementById('sheet'));portraits(toolbar)
+            api.draw()
+          }
         }else{
           const count=(failure?.count||0)+1
           errors.set(key,{count,until:performance.now()+Math.min(30000,1200*2**(count-1))})
-          if(count<3)waiting.set(key,1)
+          if(started&&count<3)waiting.set(key,1)
         }
         schedule(45)
         return ready
       })
       pending.set(key,{work,image:img,at:performance.now()})
       return work
+    }
+    async function prepare(report){
+      // Reuse decoded sheets on retry. A resize during loading can expose
+      // more of the world, so check the actual draw again before revealing it.
+      do{
+        const todo=[...required].filter(key=>!images[key])
+        let done=required.size-todo.length,failed=false
+        report(done,required.size)
+        const workers=Array.from({length:Math.min(4,todo.length)},async()=>{
+          while(todo.length&&!isGone){
+            const key=todo.shift()
+            errors.delete(key)
+            if(await load(key))report(++done,required.size)
+            else failed=true
+          }
+        })
+        await Promise.all(workers)
+        if(isGone||failed)return false
+        await new Promise(requestAnimationFrame)
+        if(isGone)return false
+        portraits(toolbar)
+        api.draw()
+      }while([...required].some(key=>!images[key]))
+      started=true
+      required.clear()
+      warm()
+      return true
     }
     function schedule(delay){
       if(isGone||!started||document.hidden||idleJob||wakeTimer||!waiting.size)return
@@ -161,11 +191,27 @@ const FrostView=(()=>{
       // Re-evaluate on orders and on resume, including a saved mid-build city.
       const anticipate=(type,rank)=>{
         if(['dock','net','smoke','ice','sails','hull','galley','ballista','warship','transport'].includes(type))queue('fleet',rank)
-        if(['range','workshop','factory','archer','crossbow','musketeer','gunner','bow','powder','cartridges'].includes(type))queue('ranged',rank)
+        if(['range','workshop','factory','archer','crossbow','musketeer','gunner','bow','powder','cartridges'].includes(type)){
+          queue('ranged',rank);queue('advance',rank-1)
+        }
+        if(['healer','banner','trader','abbey','market','fish'].includes(type))queue('support',rank)
+        if(['stable','knight','scout','horsebow','lancer'].includes(type))queue('cavalry',rank)
+        if(['barracks','sword','spear'].includes(type))queue('infantry',rank)
+        if(type==='villager'){queue('stride',rank);queue('labor',rank)}
         if(['market','guild','store','treasury','trader'].includes(type))queue('realm',rank)
         if(['wall','gate','tower','keep','watch','bastion','castle','cannonTower','trap','ram','onager','cannon'].includes(type))queue('wreck',rank)
       }
       anticipate(ui.build,19)
+      // A restored map can start far from home. Prepare the other view
+      // before its first pan, and tools while the villagers approach work.
+      queue('town',16);queue('standards',16)
+      for(const u of s.units)if(!u.side&&!u.inside){
+        anticipate(u.type,12)
+        if(u.type==='villager'&&u.job){
+          queue('labor',18)
+          if(u.kind==='fish'||g.get(u.target)?.kind==='fish')queue('support',18)
+        }
+      }
       for(const b of s.buildings)if(!b.side&&b.hp>0){
         if(!b.built)anticipate(b.type,20)
         if(b.queue.length){
@@ -184,20 +230,12 @@ const FrostView=(()=>{
       // ordinary connections. Respect Save-Data on metered networks.
       const connection=navigator.connection
       if(!connection?.saveData&&!/2g/.test(connection?.effectiveType||'')){
-        queue('realm',5);queue('fleet',4);queue('ranged',3);queue('wreck',2)
+        queue('realm',7);queue('fleet',6);queue('ranged',5);queue('advance',4);queue('wreck',3);queue('support',2)
       }
       schedule(55)
     }
-    const bootstrap=requestAnimationFrame(()=>{
-      if(isGone)return
-      started=true
-      load('camp');load('citadel')
-      if(s.realm)load('realm')
-      for(const [key,rank] of [['army',30],['cavalry',29],['town',28]])if(!images[key]&&!pending.has(key))waiting.set(key,rank)
-      warm()
-    })
     function resume(){
-      if(document.hidden)return
+      if(document.hidden||!started)return
       if(navigator.onLine)for(const [key,last] of errors){
         last.count=0;last.until=0
         waiting.set(key,1)
@@ -211,8 +249,6 @@ const FrostView=(()=>{
       if(sheet!==toolbar&&!sheet?.open)return
       for(const a of sheet.querySelectorAll('canvas[data-art]')){
         const ctx=a.getContext('2d'),art=a.dataset.art
-        const key=sheets[art[0]]
-        if(sheet!==toolbar&&key&&!images[key])load(key)
         ctx.clearRect(0,0,a.width,a.height)
         if(art==='w')for(let x=19;x<121;x+=13)rect(ctx,x,36,12,64,1,'#6a4425','#b3946d',2)
         else sprite(ctx,art,a.width*.5,a.height-2,117)
@@ -334,13 +370,9 @@ const FrostView=(()=>{
       c.strokeStyle='#cbaa6a7a';c.lineWidth=.055;c.strokeRect(-.5,-.5,w,h)
       c.restore()
     }
-    function flag(c,x,y,size,side){
-      const color=side<0?'#785f41':col[side]
-      line(c,x,y,x,y-size,'#332522',Math.max(1,size*.055))
-      dot(c,x,y-size,size*.062,'#edc47b')
-      const dx=size*(.54+(api.reduced?0:Math.sin(time*3+x*.4)*.05))
-      path(c,[x,y-size*.91,x+dx,y-size*.84,x+dx*.8,y-size*.68,x+dx*.99,y-size*.52,x,y-size*.58],color,'#e3c382',.65)
-      line(c,x+dx*.3,y-size*.84,x+dx*.3,y-size*.63,'#eac78c',1)
+    function flag(c,x,y,size,side,seed=0){
+      const phase=api.reduced?0:Math.floor(time*5.2+seed*.71)%4
+      sprite(c,'b'+((side<0?2:side)*4+phase),x,y,size*.88,false,true)
     }
     function aura(c,q,r,color,dash=false){
       c.save()
@@ -379,29 +411,42 @@ const FrostView=(()=>{
         if(r>3&&(a.size||s.selected.length===1))aura(c,p,r*scale,a.side?'#ab3e23':'#1c617f',true)
         if(a.size)outline(c,a,'#fff5bd','#f3bf523b',2.3)
         else if(units[a.type]){
-          const dest=a.goal||g.get(a.target)
+          const enemy=a.job==='attack'&&g.get(a.target)
+          const dest=enemy?(army.visible(enemy)?enemy:a.goal):a.goal||g.get(a.target)
           if(dest&&!a.inside){
             const q=screen(dest)
-            c.save();c.setLineDash([3,5]);line(c,p.x,p.y,q.x,q.y,'#73592796',1.3);c.restore()
+            c.save();c.setLineDash([3,5]);line(c,p.x,p.y,q.x,q.y,enemy?'#af4022b3':'#73592796',1.3);c.restore()
+            if(enemy&&dest===enemy)oval(c,q.x,q.y,scale*.48,scale*.26,null,'#b0341b',2)
           }
         }
         if(a.rally){const v=screen(a.rally);flag(c,v.x,v.y,scale,0)}
       }
     }
-    function wall(c,b,q,size){
+    function wall(c,b,q,size,plan){
       const stone=b.lv>=2
       const adjacent=[]
-      for(const [i,j] of [[-1,0],[0,-1],[1,0],[0,1],[-1,-1],[1,1],[1,-1],[-1,1]]){
-        const other=map.blocks[map.index(b.x+i,b.y+j)]
-        if(!other||other.side!==b.side||!['wall','gate','keep','tower'].includes(other.type))continue
-        adjacent.push(screen(other))
+      const neighbor=(x,y)=>{
+        if(!map.inside(x,y))return
+        const k=map.index(x,y)
+        const other=plan?.get(k)||map.blocks[k]
+        if(FrostTown.joinsWall(other,b.side))return other
       }
-      if(!adjacent.length)adjacent.push({x:q.x-size*.82,y:q.y-size*.13},{x:q.x+size*.82,y:q.y+size*.13})
+      for(const [i,j] of [[-1,0],[0,-1],[1,0],[0,1],[-1,-1],[1,1],[1,-1],[-1,1]]){
+        const x=b.x+i,y=b.y+j,other=neighbor(x,y)
+        // A diagonal is useful on a slope, but cuts across the inside of
+        // an L or T junction where an orthogonal connection already exists.
+        if(!other||i&&j&&(neighbor(x,b.y)||neighbor(b.x,y)))continue
+        // Two neighbouring wall cells each draw half of the joint. A gate,
+        // tower or existing end post doesn't draw the other half of a ghost.
+        const span=other.type!=='wall'?.58:plan&&other.id?1:.53
+        adjacent.push(screen({x:b.x+i*span,y:b.y+j*span}))
+      }
+      if(!adjacent.length)for(const i of [-.46,.46])adjacent.push(screen({x:b.x+i,y:b.y}))
       const h=size*(.59+b.lv*.15)
       for(const a of adjacent){
-        const dx=(a.x-q.x)*.55,dy=(a.y-q.y)*.55
-        for(let i=0;i<5;i++){
-          const t=i/4,x=q.x+dx*t,y=q.y+dy*t,raise=h*(.94+(i%2)*.06)
+        const dx=a.x-q.x,dy=a.y-q.y,n=Math.max(3,Math.ceil(Math.hypot(dx,dy)/(.18*size)))
+        for(let i=0;i<=n;i++){
+          const t=i/n,x=q.x+dx*t,y=q.y+dy*t,raise=h*(.94+(i%2)*.06)
           line(c,x,y,x,y-raise,stone?'#3a3b38':'#433227',size*.27)
           line(c,x-size*.02,y-size*.07,x-size*.02,y-raise,stone?i%2?'#8b8b83':'#999993':i%2?'#826447':'#8c7053',size*.205)
           if(stone){
@@ -411,7 +456,7 @@ const FrostView=(()=>{
         }
         line(c,q.x,q.y-h*.7,q.x+dx,q.y+dy-h*.7,stone?'#535752':'#503720',size*.087)
       }
-      if(b.lv===3)flag(c,q.x,q.y-h*.95,size*.53,b.side)
+      if(b.lv===3)flag(c,q.x,q.y-h*.95,size*.53,b.side,b.id)
     }
     function damageRow(b){
       if(['center','abbey','wonder','university','priory'].includes(b.type))return 0
@@ -479,7 +524,7 @@ const FrostView=(()=>{
       const size=(mini?b.type==='gate'?1.67:1.85:b.size*1.21)*t
       const y=q.y+k*.29
       c.save()
-      oval(c,q.x+k*.1,q.y+k*.12,k*.69,k*.38,rad(c,q.x,q.y,k*.77,'#23364e91','#4d5e7554','#36465d00'))
+      c.drawImage(shadow,q.x-k*.64,q.y-k*.29,k*1.43,k*.81)
       if(!b.built){
         c.globalAlpha=.44+b.work*.43
         outline(c,b,'#d7b270','#7d694a66')
@@ -493,14 +538,14 @@ const FrostView=(()=>{
       }else{
         let art=d.art
         const health=b.hp/b.max
-        if(b.built&&health<=.76&&images.wreck){
+        if(b.built&&health<=.76){
           const stage=health<.24?2:health<=.52?1:0
-          if(['center','house','tower','keep','castle','bastion'].includes(b.type)||stage>0&&b.type!=='farm')art='d'+(damageRow(b)+stage)
+          if((['center','house','tower','keep','castle','bastion'].includes(b.type)||stage>0&&b.type!=='farm')&&imageFor('wreck'))art='d'+(damageRow(b)+stage)
         }
         sprite(c,art,q.x,y,size)
         if(b.built){
           if(['center','castle','barracks','tower','cannonTower','bastion','wonder','stable','gate','keep'].includes(b.type))
-            flag(c,q.x+size*.19,y-size*.59,size*.49,b.side)
+            flag(c,q.x+size*.19,y-size*.59,size*.46,b.side,b.id)
           if(b.type==='gate'){
             const active=b.open?'通':b.locked?'锁':''
             if(active)label(c,active,q.x,q.y-5,12,gold,'center',28,800,'#1c150f')
@@ -518,15 +563,18 @@ const FrostView=(()=>{
         }
       }
       c.restore()
-      if(!b.built){
+      if(!b.built&&b.type!=='wall'){
         for(let i=-1;i<2;i++)line(c,q.x+k*.44*i,y,q.x+k*.44*i,y-k*.63,'#563928',Math.max(1.3,t*.064))
         for(let j=0;j<3;j++)line(c,q.x-k*.48,y-k*.2*j,q.x+k*.47,y-k*.2*j,'#7d5c37',Math.max(1.4,t*.061))
       }
       const top=q.y-size*.6-4
       if(b.flash>.15)oval(c,q.x,q.y,k*.46,k*.25,'#ff8d5a57')
-      if(!b.built||b.hp<b.max-1||b.queue.length||selected){
+      if(selected||(b.built?b.hp<b.max-1||b.queue.length:b.type!=='wall'||b.work>0)){
         stripe(c,q.x-size*.31,top,size*.62,5,!b.built?b.work:b.hp/b.max,!b.built?'#d8b154':b.side?'#cf6249':'#69a977')
-        if(b.queue.length&&!b.side)stripe(c,q.x-size*.31,top+6,size*.62,4.5,1-b.queue[0].left/b.queue[0].time,'#efc260')
+        if(b.queue.length&&!b.side){
+          const q0=b.queue[0],bw=clamp(size*.68,38,112)
+          stripe(c,q.x-bw*.5,top+6,bw,6,1-q0.left/q0.time,q0.left?'#efc260':'#ea895e')
+        }
       }
       if(b.lv>1&&b.type!=='wall')label(c,['','I','II','III'][b.lv],q.x-size*.32,q.y,13,ivory,'center',28,700,'#1a1b18')
       if(b.main||selected||b.outpost||!b.built&&b.type!=='wall'){
@@ -541,59 +589,132 @@ const FrostView=(()=>{
       }
       picks.push({v:b,x:q.x,y:q.y-size*.18,w:Math.max(15,size*.41),h:Math.max(15,size*.46),weight:.09})
     }
-    function fighter(c,u,q,selected){
-      const d=units[u.type],side=u.side
-      let code=d.art
-      const phase=api.reduced?0:u.walking?Math.floor(time*9+u.id)%4:0
-      if(d.role==='rider')code='h'+(+d.art.slice(1)+phase)
-      if(['archer','crossbow','musketeer','gunner'].includes(u.type)){
-        const start={archer:0,crossbow:4,musketeer:8,gunner:12}[u.type]
-        if(!images.ranged)load('ranged')
-        code='r'+(start+(api.reduced||u.walking?0:u.shot>.14?2:u.cool>d.cool*.4?3:u.focus?1:0))
-      }
-      if(u.type==='villager'){
-        if(u.work)code=u.kind==='gold'||u.kind==='stone'?'a3':'a1'
-        else if(u.load>2)code=u.kind==='wood'?'a2':'a0'
-      }
-      if(u.boat){
-        if(u.type!=='boat'){
-          if(!images.fleet)load('fleet')
-          code='f'+(+d.art.slice(1)+(u.hp<u.max*.31?8:u.side?4:0))
+    // Motion lives only in the view. Sample once per simulation step, then
+    // interpolate the same position for depth order, picking, shadow and feet.
+    const motion=new WeakMap()
+    const shadow=layer(c=>dot(c,32,32,32,rad(c,32,32,32,'#1520319c','#23354f5c','#29364a00')),64,64,1)
+    const volleys={archer:0,crossbow:1,musketeer:2,gunner:3}
+    const workCycles=[
+      {seconds:1.12,x:.42,y:.24,chip:'#bd8a51'}, // log
+      {seconds:1.32,x:.36,y:.02,chip:'#c2c8cc'}, // ore
+      {seconds:1.58,x:.37,y:.05},                // berry or crop
+      {seconds:.92,x:.37,y:.18,chip:'#e0b870'}   // hammer
+    ]
+    let blend=1,simTime=0
+    function track(){
+      for(const u of s.units){
+        let a=motion.get(u)
+        if(!a){
+          a={x:u.x,y:u.y,face:u.face,distance:0,seed:u.id*.61803399%1}
+          motion.set(u,a)
         }
+        const dx=u.x-a.x,dy=u.y-a.y
+        // Ignore teleports, disembarkation and pushes from crowd separation.
+        const continuous=!a.inside&&!u.inside&&dx*dx+dy*dy<.36
+        a.dx=continuous?dx:0;a.dy=continuous?dy:0
+        a.x=u.x;a.y=u.y;a.inside=u.inside
+        a.step=u.walking&&!u.work?Math.hypot(a.dx,a.dy):0
+        a.distance+=a.step
+        if(u.work&&(!a.working||a.target!==u.target||a.job!==u.job)){
+          // Keep the crew's stagger even after dropping off a load, or
+          // restoring a save. Adjacent axes never strike in unison.
+          const earlier=s.units.filter(v=>v.id<u.id&&v.job===u.job&&v.target===u.target).length
+          a.offset=(u.target*.61803399+earlier*.42)%1
+          a.tempo=.94+u.target%9*.016
+        }
+        a.working=u.work;a.target=u.target;a.job=u.job
+        const aim=u.work?u.target:!u.walking&&(u.block||u.focus)
+        const p=u.type==='healer'&&u.shot?s.fx.find(v=>v.kind==='heal'&&v.source===u.id):aim&&g.get(aim)
+        const toward=p?(p.x-u.x)*co-(p.y-u.y)*sn:a.dx*co-a.dy*sn
+        if(p||a.step>.001){
+          if(Math.abs(toward)>.001)a.face=Math.sign(toward)
+        }else if(u.shot>0)a.face=u.face
+      }
+    }
+    function fighter(c,u,q,selected){
+      const {type,side}=u,d=units[type],a=motion.get(u)
+      const face=a?.face||u.face,seed=a?.seed||0
+      const walk=!api.reduced&&u.walking&&!u.work
+      const distance=a?a.distance-a.step*(1-blend):0
+      const idle=api.reduced?0:(time*(.22+seed*.052)+seed)%1
+      const shot=api.reduced?0:u.shot,aim=u.focus||u.block
+      const strike=shot>.24?3:shot>.12?4:shot>0?5:aim&&!api.reduced&&u.cool<.3?u.cool<.12?2:1:0
+      const stride=type==='gunner'?1.04:type==='trader'?1.26:u.load>0?.82:.94
+      const step=walk?Math.floor((distance/stride+seed)*6)%6:2
+      let code=d.art,k=1.32,contact=0,tool
+      if(type==='villager'){
+        k=1.18
+        if(u.work){
+          const age=simTime*(a?.tempo||1)
+          if(u.job==='gather'&&u.kind==='fish'){
+            const p=api.reduced?.5:(age*.5+(a?.offset||0))%1
+            k=1.34
+            code='m'+(18+(p<.13?0:p<.23?1:p<.63?2:p<.75?3:p<.89?4:5))
+          }else{
+            const row=u.job==='build'||u.job==='repair'?3:u.kind==='wood'?0:u.kind==='food'?2:1
+            tool=workCycles[row]
+            const p=api.reduced?0:(age/tool.seconds+(a?.offset||0))%1
+            // A held backswing, short contact, then a slower recovery.
+            const frame=row===2?(p<.17?0:p<.35?1:p<.61?2:p<.77?3:4):(p<.23?0:p<.47?1:p<.56?2:p<.75?3:4)
+            code='l'+(row*5+frame)
+            if(tool.chip&&p>.56&&p<.84)contact=(p-.56)/.28
+          }
+        }else if(aim||shot)code='l'+(strike===5?0:Math.min(4,strike))
+        else if(u.load>.01)code='s'+((u.kind==='wood'?12:18)+step)
+        else if(walk)code='s'+(6+step)
+        else code='s'+(idle<.38?0:idle<.48?1:idle<.58?2:idle<.7?3:idle<.9?4:5)
+      }else if(type==='spear'||type==='sword'){
+        code='i'+((type==='spear'?12:0)+(walk?step:6+strike))
+      }else if(d.role==='rider'){
+        k=1.52
+        const base=+d.art.slice(1)
+        const pose=shot>.17?3:shot||aim&&!api.reduced&&u.cool<.25?2:idle>.79?1:0
+        code='h'+(base+(walk?Math.floor((distance/1.58+seed)*4)%4:16+pose))
+      }else if(type in volleys){
+        const row=volleys[type]
+        k=type==='gunner'?1.97:1.3
+        code=walk?'v'+(row*6+step):'r'+(row*4+(shot>.21?2:!api.reduced&&u.cool>d.cool*.4?3:aim?1:0))
+      }else if(type==='healer'||type==='banner'||type==='trader'){
+        k=type==='trader'?1.76:type==='banner'?1.45:1.28
+        const pose=walk||type==='trader'?step:shot>.18?4:shot>0?5:aim&&strike?1:2
+        code='m'+((type==='healer'?0:type==='banner'?6:12)+pose)
+      }else if(u.boat){
+        k=type==='boat'?1.44:type==='warship'?2.62:2.1
+        if(type!=='boat')code='f'+(+d.art.slice(1)+(u.hp<u.max*.31?8:side?4:0))
         const bridge=map.deck(u.x)
         if(bridge&&Math.abs(u.x-bridge.x)<bridge.width*.43){
           if(selected)oval(c,q.x,q.y,scale*.54,scale*.25,'#b1ddeb7a','#ffe4a7')
           picks.push({v:u,x:q.x,y:q.y,w:scale*.5,h:scale*.5,weight:0})
           return
         }
-      }
-      const t=scale,k=d.role==='rider'?1.52:d.role==='siege'||u.type==='gunner'?1.62:u.boat?u.type==='boat'?1.44:u.type==='warship'?2.62:2.1:u.type==='villager'?.94:1.06
-      const size=Math.max(15,t*k)
-      const drift=api.reduced?0:u.walking?Math.abs(Math.sin(time*10+u.id))*.062:u.boat?Math.sin(time*3)*.038:0
-      const x=q.x+u.face*size*(u.shot>0?.085:0),y=q.y+size*(.11-drift)
-      if(u.boat){
+      }else if(d.role==='siege')k=1.62
+      const size=Math.max(15,scale*k),x=q.x,y=q.y
+      if(u.boat&&!api.reduced){
         const wake=u.walking?.91:.52
         for(let i=0;i<3;i++){
-          const p=(time*.85+i/3)%1
-          oval(c,q.x-u.face*size*p*.32,q.y,size*wake*(.52+p*.3),size*(.11+p*.07),null,'rgba(218,244,255,'+(.62-p*.6)+')',1.1)
+          const p=(time*.85+i/3+seed)%1
+          oval(c,x-face*size*p*.32,y,size*wake*(.52+p*.3),size*(.11+p*.07),null,'rgba(218,244,255,'+(.62-p*.6)+')',1.1)
         }
       }
-      oval(c,q.x+size*.085,q.y+1,size*.34,size*.125,'#1f33495a')
+      const wide=d.role==='rider'||u.boat||type==='trader'||type==='gunner'||d.role==='siege'
+      const radius=size*(wide?.43:walk?.28:.245)
+      c.drawImage(shadow,x-radius*.9,y-radius*.29,radius*2,radius*.58)
       if(selected||side||ui.colors){
-        oval(c,q.x,q.y,size*.4,size*.192,selected?'#e9b24045':col[side]+'33',selected?'#ffda79':col[side],selected?2.3:ui.colors?2:1.1)
+        oval(c,x,y,size*.37,size*.169,selected?'#e9b24045':col[side]+'33',selected?'#ffda79':col[side],selected?2.3:ui.colors?2:1.1)
       }
-      if(u.type==='trader'){
-        for(const i of [-1,1])dot(c,x-i*size*.2,y-size*.16,size*.13,'#675436','#392b1b',2)
-        rect(c,x-size*.34,y-size*.51,size*.68,size*.31,3,'#b99569','#5b4328',1.4)
-        rect(c,x-size*.31,y-size*.65,size*.62,size*.26,6,'#e3d1a4','#665139',1)
-        line(c,x-size*.21,y-size*.44,x+size*.21,y-size*.44,gold,1.6)
-      }else{
-        c.save()
-        if(u.work&&u.type==='villager'){
-          c.translate(x,y);c.rotate(Math.sin(time*7+u.id)*.078*u.face);c.translate(-x,-y)
+      if(tool===workCycles[3])sprite(c,'b12',x+face*size*tool.x,y,size*.51,false,true)
+      else if(tool&&u.load>2){
+        const prop=u.kind==='wood'?'b13':u.kind==='gold'?'b14':u.kind==='food'?'b15':null
+        if(prop)sprite(c,prop,x-face*size*.26,y-size*.025,size*.28,false,true)
+      }
+      sprite(c,code,x,y+(u.boat&&!api.reduced?Math.sin(time*2.2+seed*tau)*size*.016:0),size,face===1,true)
+      if(contact&&images.labor){
+        for(let j=0;j<3;j++){
+          const dx=tool.x-(.22+.062*j)*contact
+          const dy=tool.y+(.48+j*.15)*contact-.88*contact*contact
+          if(dy<=0)continue
+          dot(c,x+face*size*dx,y-dy*size,Math.max(.63,size*.017)*(1-contact*.63),tool.chip)
         }
-        sprite(c,code,x,y,size,u.face===1)
-        c.restore()
       }
       if(u.flash>.14)oval(c,q.x,q.y-size*.41,size*.21,size*.32,'#f8946499')
       if(u.charge>=3&&u.walking)line(c,q.x-size*.5,q.y,q.x+size*.5,q.y,'#ca982f',1.9)
@@ -621,7 +742,7 @@ const FrostView=(()=>{
           path(c,[x-t*.1,y,x-t*.21,y-2,x-t*.21,y+2],'#c7e1dc')
         }
       }else{
-        oval(c,q.x+size*.1,q.y+size*.05,size*.37,size*.128,'#33475b32')
+        c.drawImage(shadow,q.x-size*.27,q.y-size*.09,size*.69,size*.24)
         sprite(c,code,q.x,q.y+size*.18,size,n.id%3===0)
       }
       picks.push({v:n,x:q.x,y:q.y-(n.kind==='fish'?0:size*.2),w:Math.max(t*.56,13),h:Math.max(t*.55,13),weight:.13})
@@ -630,7 +751,7 @@ const FrostView=(()=>{
       const k=scale,side=v.owner
       oval(c,q.x,q.y,k*2.42,k*1.66,side<0?'#f0dfa52e':col[side]+'23',side<0?'#ddc991':col[side],1.45)
       oval(c,q.x,q.y,k*.36,k*.19,'#8b8882','#433c2f',1)
-      flag(c,q.x,q.y,k*1.72,side)
+      flag(c,q.x,q.y,k*1.72,side,v.id)
       if(v.contested||Math.abs(v.value)>.01&&Math.abs(v.value)<1){
         stripe(c,q.x-k*.64,q.y-k*2,1.28*k,5,Math.abs(v.value),v.value>0?col[0]:col[1])
       }
@@ -640,6 +761,13 @@ const FrostView=(()=>{
       const list=[]
       function add(v,kind,extra=0){
         const q=screen(v)
+        if(kind===5&&blend<1){
+          const a=motion.get(v)
+          if(a){
+            q.x-=(a.dx*co-a.dy*sn)*scale*(1-blend)
+            q.y-=(a.dx*sn+a.dy*co)*scale*D*(1-blend)
+          }
+        }
         if(inField(q,scale*4.6))list.push({v,q,kind,z:q.y+extra})
       }
       for(const v of thickets)add(v,0)
@@ -702,10 +830,10 @@ const FrostView=(()=>{
         else oval(c,q.x,q.y,.34*t,.1*t,'#6b504541')
       }
       if(ui.build)for(const b of ui.preview){
-        const q=screen(b),color=ui.error?'#b63820':'#236650'
+        const q=screen(b),color=b.error||ui.error==='资源不足'?'#b63820':'#236650'
         outline(c,b,color,color+'49',2)
         c.save();c.globalAlpha=.73
-        if(b.type==='wall')wall(c,{...b,side:0,lv:1},q,scale)
+        if(b.type==='wall')wall(c,b,q,scale,ui.wallCells)
         else sprite(c,defs[b.type].art,q.x,q.y+b.size*.3*scale,Math.max(1.8,b.size*1.2)*scale)
         c.restore()
         const r=FrostTown.weapons[b.type]?.[0]
@@ -734,7 +862,7 @@ const FrostView=(()=>{
     function continent(c){
       const {cities,roads}=FrostRealm,w=s.world
       const point=screen({x:0,y:0})
-      if(images.realm)c.drawImage(images.realm,point.x,point.y,1536*scale,1024*scale)
+      if(imageFor('realm'))c.drawImage(images.realm,point.x,point.y,1536*scale,1024*scale)
       else{
         rect(c,0,top,W,field,0,grad(c,top,top+field,'#a4b9c4','#c7d7db','#5b8794'))
         for(let x=0;x<W;x+=22)line(c,x,top,x,H-bottom,'#42575b17')
@@ -839,7 +967,7 @@ const FrostView=(()=>{
         stop:'M5 5H19V19H5Z',groups:'M5 21V3L19 5 17 9 20 14 5 12',
         speed:'M3 5L11 12 3 19ZM13 5L21 12 13 19Z',trade:'M3 7H21L17 3M21 17H3L7 21'
       }
-      const ref={roster:'groups',navy:'groups',cancel:'clear',home:'improve',city:'improve',council:'landmark',ledger:'tech',attackMove:'army',patrol:'groups',work:'build',market:'trade',quick:'zoomIn'}
+      const ref={roster:'groups',navy:'groups',cancel:'clear',home:'improve',city:'improve',council:'landmark',ledger:'tech',attackMove:'army',patrol:'groups',work:'build',market:'trade',quick:'zoomIn',resumeWork:'start'}
       const path=drawings[ref[group]||group]
       if(path)el.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="'+path+'"/></svg>'
       else el.hidden=true
@@ -895,7 +1023,7 @@ const FrostView=(()=>{
       target('difficulty',rx,high,rw,th)
       const season=FrostRealm.seasons[realm.stage()]
       const info=(ui.hideClock?'':clockText(s.time)+'　')+season+' · ×'+api.speed
-      const incoming=s.rebuild[0]?'援建 '+Math.max(0,Math.ceil(s.rebuild[0]-s.time))+'秒':a.plan?a.plan.label+' '+clockText(Math.ceil(a.next-s.time)):a.truce>s.time?'停战 '+clockText(a.truce-s.time):'边境平静'
+      const incoming=s.rebuild[0]?'援建 '+Math.max(0,Math.ceil(s.rebuild[0]-s.time))+'秒':a.plan?a.plan.label+' '+clockText(Math.ceil(a.next-s.time)):a.truce>s.time?(a.opening?'开局保护 ':'停战 ')+clockText(Math.ceil(a.truce-s.time)):'边境平静'
       label(c,info,rx+rw-10,high+th*.31,12,gold,'right',rw-20)
       label(c,a.active.length&&!a.plan?'边境交战':incoming,rx+rw-10,high+th*.69,wide?14:15,cream,'right',rw-20)
       if(ui.scores){
@@ -905,6 +1033,27 @@ const FrostView=(()=>{
         label(c,'人口 '+n.used+' / '+n.cap+'　陆军 '+army.military(0).length,ox+11,y+17,14,gold,'left',196)
         label(c,'击退 '+s.stats.waves+'　歼敌 '+s.stats.kills+'　损失 '+s.stats.losses,ox+11,y+37,13,ivory,'left',196)
         target('report',ox,y,218,55)
+      }
+      // Keep the city queue accessible even after the player selects troops
+      // or visits the region map. Do not intercept wall or unit orders.
+      if(!ui.mode&&!ui.expanded){
+        const sites=g.producers()
+        if(sites.length){
+          const b=sites.find(b=>!b.queue[0].left)||sites.find(b=>b.id===s.selected[0])||sites[0]
+          const item=g.queueItem(b,b.queue[0]),count=sites.reduce((n,v)=>n+v.queue.length,0)
+          const y=(wide?oy:oy+ih+5)+(ui.scores?60:0),w=wide?218:Math.min(iw,209),h=short?42:46
+          if(y+h<H-bottom-40){
+            plaque(c,ox,y,w,h,item.blocked)
+            const x=ox+43,ww=w-53
+            sprite(c,item.art,ox+23,y+h*.5+18,37)
+            label(c,'队列 '+count+' · '+(sites.length>1?sites.length+' 处':defs[b.type].name),x,y+11,12,gold,'left',ww-25)
+            label(c,'›',ox+w-13,y+12,21,gold)
+            label(c,item.name,x,y+26,14,cream,'left',ww-56)
+            label(c,item.blocked?'缺人口':item.seconds+' 秒',ox+w-11,y+26,13,ivory,'right',54)
+            stripe(c,x,y+h-10,ww,5,item.percent/100,item.blocked?'#ee8964':'#ecc376')
+            target('production',ox,y,w,h)
+          }
+        }
       }
       const step=short?37:43
       const utilities=s.realm?['map']:short?['map','zoomIn','zoomOut']:['home','map','zoomIn','zoomOut','speed']
@@ -937,16 +1086,15 @@ const FrostView=(()=>{
     function clockText(t){return FrostCamp.clock(t)}
     function info(){
       const list=g.selectables(),b=list[0]
-      const name=t=>FrostCamp.titleFor(t)
       if(s.realm){
         const d=FrostRealm.cities[s.city],v=s.world.cities[s.city]
         return [d.name+' · '+realm.describe(v),FrostRealm.regions[d.region]+'　信任 '+v.trust+'　民生 '+v.health,
           '产 '+FrostTown.names[d.out]+' '+v.stock[d.out]+'　缺 '+FrostTown.names[d.need]+' '+v.stock[d.need]+'　工程 '+v.level+'/3',d.art,'city']
       }
       if(ui.build){
-        const d=defs[ui.build],n=ui.preview.length||1
+        const d=defs[ui.build],n=ui.preview.length
         return [d.name+' ×'+n+'　'+FrostTown.cost(town.price(d.type,0).map(a=>a*n)),
-          ui.error||(ui.hover?'单指点按施工 · 双指点按取消':'点空地调整 · 确认后派工'),ui.build==='wall'?'沿直线拖动，规划一整段城墙':d.detail,d.art,'place']
+          ui.error||(ui.build==='wall'?'拖动连筑 · 已有墙段不计费':ui.hover?'单指点按施工 · 双指点按取消':'点空地调整 · 确认后派工'),ui.build==='wall'?'触控板松手施工，手机点确认施工':d.detail,d.art,'place']
       }
       if(ui.mode)return [({box:'框选部队',move:'移动',attackMove:'推进',patrol:'巡逻',rally:'集结点',guard:'护卫',shelter:'驻防',disembark:'点对岸登陆'})[ui.mode]||'指令',
         ui.mode==='box'?'在战场上拖出一个选区':'点战场指定目标','按取消可返回','a11','cancel']
@@ -958,19 +1106,55 @@ const FrostView=(()=>{
           'c0',s.started?'report':'nation']
       }
       if(b.size){
-        const d=defs[b.type],q=b.queue[0]
+        const d=defs[b.type]
         return [(b.side?'敌方 ':'')+d.name+(b.lv>1?' · '+b.lv+'级':''),
           '耐久 '+Math.ceil(b.hp)+' / '+b.max+(b.built?'':'　建造 '+Math.floor(b.work*100)+'%'),
-          q?'队列 '+b.queue.length+' · '+name(q.key)+' '+Math.ceil(q.left)+'秒':b.type==='wall'?'点城务升级石墙或改成门':d.detail,d.art,b.side?'focus':b.built?'improve':'work']
+          b.type==='wall'?'点城务升级石墙或改成门':d.detail,d.art,b.side?'focus':b.built?'improve':'work',
+          !b.side&&b.built&&(b.queue.length||FrostTown.canTrain[b.type])?b:null]
       }
       if(units[b.type]){
-        const d=units[b.type],state=b.job==='gather'?(b.returning?'交付':'采集')+(FrostCamp.statName(b.kind)||''):({build:'建造',move:'行军',attackMove:'推进',shelter:'避难',repair:'维修',patrol:'巡逻',attack:'战斗'})[b.job]||'待命'
+        const d=units[b.type],state=b.response?(b.focus?'驰援':'归队'):b.job==='gather'?(b.returning?'交付':'采集')+(FrostCamp.statName(b.kind)||''):
+          ({build:'建造',move:'行军',attackMove:'推进',shelter:'避难',repair:'维修',patrol:'巡逻',attack:'战斗'})[b.job]||(b.workPaused?'已停工':'待命')
+        const locked=list.find(u=>!u.side&&u.job==='attack'&&u.target)
+        const enemy=locked&&g.get(locked.target)
+        const command=enemy?'锁定 '+FrostCamp.titleFor(enemy.type)+(army.visible(enemy)?'':' · 最后位置')+(locked.commands?.length?' · 后续 '+locked.commands.length+' 项':''):''
         return [(b.side?'敌方 ':'')+(list.length>1?'选中 '+list.length+' 人 · '+FrostDefense.formations[s.formation]:d.name+'　'+state),
           '生命 '+Math.ceil(list.reduce((n,u)=>n+u.hp,0))+' / '+list.reduce((n,u)=>n+u.max,0)+(b.load?'　载货 '+Math.floor(b.load):''),
-          ui.chain?'连续下令 · 新指令加入队尾':list.length>1?(ui.hover?'双指点按行军或集火':'点敌人集火 · 点地面行军'):d.detail,d.art,b.side?'focus':'groups']
+          command||(ui.chain?'连续下令 · 新指令加入队尾':list.length>1?(ui.hover?'双指点按行军或集火':'点敌人集火 · 点地面行军'):d.detail),d.art,b.side?'focus':'groups']
       }
       if(b.owner!==undefined)return ['河畔据点',b.owner===-1?'中立':b.owner===0?'我方控制':'敌方控制','军队在圈内驻留即可占领','a11','focus']
       return [FrostCamp.statName(b.kind),'余量 '+Math.ceil(b.stock),'点就近采集分配村民',({wood:'p5',stone:'c13',gold:'c12',food:'c14',fish:'a15'})[b.kind],'resource']
+    }
+    function productionHud(c,b,x,y,w,h,title,hp){
+      const queue=b.queue,limit=FrostTown.queueLimit,head=queue[0]
+      const thumb=w>420?Math.min(86,h-13):0
+      if(thumb)sprite(c,defs[b.type].art,x+thumb*.5+7,y+(h+thumb)*.5,thumb)
+      const left=x+thumb+10,r=x+w-10,width=r-left
+      const slot=Math.min(Math.floor(width/limit),wide?big?45:33:25)
+      const heading=y+(wide?16:12),mid=y+(wide?short?36:43:30),sz=big?16:wide?14:13
+      const room=width-80
+      label(c,title,left,heading,sz+1,gold,'left',Math.min(118,room))
+      label(c,'队列 '+queue.length+' / '+limit,r,heading,sz,gold,'right',76)
+      if(width>185)label(c,width>248?hp:hp.slice(3),left+width*.48,heading,sz-2,b.hp<b.max*.5?'#ffa184':muted,'center',width-144)
+      if(!head){
+        label(c,'空闲 · 点兵种开始训练',left,mid,sz,ivory,'left',width)
+      }else{
+        const item=g.queueItem(b,head)
+        const status=item.blocked?'缺人口 · 补民居':item.percent+'%　'+item.seconds+' 秒'
+        label(c,(width>219?item.action+' · ':'')+item.name,left,mid,sz,cream,'left',width-87)
+        label(c,status,r,mid,sz,item.blocked?'#ffaf86':ivory,'right',Math.min(106,width*.53))
+      }
+      const barY=mid+(wide?13:9)
+      stripe(c,left,barY,width,wide?8:5,head?1-head.left/head.time:0,head?.left?'#efc260':'#e58460')
+      const cell=Math.min(slot-2,y+h-barY-(wide?16:10))
+      const cy=barY+(y+h-barY+(wide?8:4))*.5
+      for(let i=0;i<limit;i++){
+        const q=queue[i],cx=left+slot*.5+(width-slot)*i/(limit-1)
+        rect(c,cx-cell*.5,cy-cell*.5,cell,cell,2,q?i?'#20353c':'#624225':'#0d191e',q?i?'#9e845b':'#f7d280':'#574d3c',i||!q?1:1.6)
+        if(q)sprite(c,q.kind==='tech'?defs[b.type].art:units[q.key].art,cx,cy+cell*.5,cell)
+      }
+      target(head?'production':'train',x+thumb,y,w-thumb,h)
+      if(thumb)target('improve',x,y,thumb,h)
     }
     function bottomHud(c){
       const y=H-bottom
@@ -979,7 +1163,12 @@ const FrostView=(()=>{
       if(wide)resources(c)
       const x=mini.x+mini.w+9+(wide?big?119:94:0),ww=(wide?deck.x:W-6)-x,hh=wide?bottom-12:70
       plaque(c,x,y+6,ww,hh)
-      const [title,sub,detail,code,id]=info()
+      const [title,sub,detail,code,id,site]=info()
+      if(site){
+        productionHud(c,site,x,y+6,ww,hh,title,sub)
+        minimap(c)
+        return
+      }
       const thumb=ww>330?Math.min(hh-12,88):ww>243?56:0
       if(thumb&&code!=='w')sprite(c,code,x+thumb*.5+8,y+6+hh*.5+thumb*.5,thumb)
       const tx=x+thumb+12,available=ww-thumb-23,sy=y+6+hh*.5
@@ -990,8 +1179,8 @@ const FrostView=(()=>{
       target(id,x,y+6,ww,hh)
       minimap(c)
     }
-    function draw(c,now){
-      time=now;targets=[];picks=[]
+    function draw(c,now,fraction=1,elapsed=0){
+      time=now;blend=api.reduced?1:fraction;simTime=s.time+elapsed;targets=[];picks=[]
       clampCamera()
       c.save();c.beginPath();c.rect(0,top,W,field);c.clip()
       if(s.realm)continent(c)
@@ -1001,13 +1190,13 @@ const FrostView=(()=>{
       c.restore();topHud(c);bottomHud(c)
     }
     function destroy(){
-      isGone=true;clearTimeout(wakeTimer);cancelAnimationFrame(bootstrap)
+      isGone=true;clearTimeout(wakeTimer)
       if(idleJob)window.cancelIdleCallback?.(idleJob)
       window.removeEventListener('online',resume);document.removeEventListener('visibilitychange',resume)
       waiting.clear();terrain.source.width=1
     }
-    resize()
-    return {draw,resize,destroy,controls,portraits,load,warm,screen,world,pan,zoom,focus,hit,pick,miniFocus,miniPoint,inField}
+    resize();track()
+    return {prepare,track,draw,resize,destroy,controls,portraits,load,warm,screen,world,pan,zoom,focus,hit,pick,miniFocus,miniPoint,inField}
   }
   return {create}
 })()

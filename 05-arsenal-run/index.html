@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#352947">
 <title>火力突围 · 组队抗尸潮</title>
 <style>
+#stage[inert]{visibility:hidden}
 #startup:not([hidden]){position:fixed;inset:0;z-index:9;display:grid;justify-items:center;align-content:center;gap:14px;text-align:center;color:#fffaf1;background:radial-gradient(ellipse at 50% 38%,#ffffff13,transparent 64%),var(--ink);padding:24px}
 #startup strong{font-size:clamp(30px,9vw,48px);letter-spacing:.1em;text-indent:.1em}
 #startup p{font-size:15px;font-weight:500;max-width:22em;line-height:1.75;margin:0 0 14px}
@@ -25,14 +26,14 @@
 </template>
 <template id="load-models"><script defer src="./weapons.js?v=7433c5ed"></script><script defer src="./sculpt.js?v=32b718b5"></script><script defer src="./humans.js?v=c7a08db"></script></template>
 <template id="load-armory"><script defer src="./armory.js?v=de03f9a3"></script></template>
-<script defer src="./arcade.js?v=a273b904"></script>
+<script defer src="./arcade.js?v=4a857b50"></script>
 <script defer src="./three.js?v=cca54e24"></script>
 <script defer src="./gunfx.js?v=1695491"></script>
-<script defer src="./mini3d.js?v=a8593537"></script>
-<script defer src="./front.js?v=2a8b523f"></script>
+<script defer src="./mini3d.js?v=17899b46"></script>
+<script defer src="./front.js?v=4377821c"></script>
 <script defer src="./campaign.js?v=346ee797"></script>
 <script defer src="./levels.js?v=a1178dbd"></script>
-<script defer src="./game.js?v=3193108c"></script>
+<script defer src="./game.js?v=3fbada5f"></script>
 </head>
 <body style="--theme:#ff6630;--ink:#352947" data-id="05" data-save-version="2">
 <main id="stage">
@@ -49,7 +50,7 @@
 <dialog aria-labelledby="sheet-title" id="sheet"></dialog>
 <aside id="startup" hidden>
   <strong>火力突围</strong><p>左右滑动带队过门，打开空投箱给全队换枪。</p>
-  <progress aria-label="启动文件" value="0"></progress>
+  <progress aria-label="游戏加载进度" max="100" value="0"></progress>
   <span role="status">正在准备游戏</span>
   <button type="button" hidden>重新加载</button>
 </aside>
@@ -59,27 +60,56 @@
  const bar=panel.querySelector('progress'),status=panel.querySelector('span'),retry=panel.querySelector('button')
  panel.hidden=false
  stage.inert=true
+ stage.setAttribute('aria-busy','true')
  const scripts=Array.from(document.scripts).filter(s=>s.defer)
- bar.max=scripts.length
+ let loaded=0
  retry.onclick=()=>location.reload()
- const slow=setTimeout(()=>{retry.hidden=false},12000)
+ let slow=setTimeout(()=>{retry.hidden=false},12000)
  function fail(){
+   clearTimeout(slow)
    bar.hidden=true
    status.textContent='游戏启动失败，请检查网络后重试'
    retry.hidden=false
  }
+ function progress(label,value){
+   bar.value=Math.max(bar.value,Math.floor(value))
+   status.textContent=label+'　'+bar.value+'%'
+ }
  for(const script of scripts){
    script.onerror=fail
-   script.onload=()=>{if(!bar.hidden)status.textContent='已加载启动文件 '+(++bar.value)+' / '+bar.max}
+   script.onload=()=>{if(!bar.hidden)progress('正在启动',++loaded/scripts.length*25)}
  }
  addEventListener('error',fail)
+ async function prepare(){
+   retry.hidden=true
+   retry.onclick=()=>location.reload()
+   if(panel.prepare){
+     slow=setTimeout(()=>{retry.hidden=false},15000)
+     const report=(done,total)=>progress('正在载入场景',25+72*done/Math.max(1,total))
+     report(0,1)
+     let ready=false
+     try{ready=await panel.prepare(report)}catch(error){console.error(error)}
+     clearTimeout(slow)
+     if(!ready){
+       status.textContent='场景未能载入，请检查网络后重试'
+       retry.textContent='重试'
+       retry.onclick=prepare
+       retry.hidden=false
+       return
+     }
+     retry.hidden=true
+     progress('场景已就绪',100)
+   }
+   stage.inert=false
+   stage.removeAttribute('aria-busy')
+   panel.remove()
+ }
  document.addEventListener('DOMContentLoaded',()=>{
    clearTimeout(slow)
    removeEventListener('error',fail)
    const missingStyle=Array.from(document.querySelectorAll('link[rel=stylesheet]')).some(link=>!link.sheet)
    if(bar.hidden||!document.getElementById('round').textContent||missingStyle)return fail()
-   stage.inert=false
-   panel.remove()
+   prepare()
  })
 })()
 </script>

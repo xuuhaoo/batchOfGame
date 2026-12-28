@@ -143,13 +143,12 @@ const BreachArt=(()=>{
   function held(p,s,t){
     const pl=s.player,k=pl.key
     const sustained=s.stream&&s.stream.key===k&&!s.ended
-    const state=s.started?{cycle:pl.cycle,flash:sustained?.94+.06*pl.flash:pl.flash,heat:pl.heat}:
-      {cycle:(t*8.25)%1,flash:.69,heat:.19}
-    const info=weapon(p,k,t,true,state)
+    const state={cycle:pl.cycle,flash:sustained?.94+.06*pl.flash:pl.flash,heat:pl.heat}
+    const info=weapon(p,k,t,s.started,state)
     if(p.weapons&&Weapons.world){
       // Use the same mechanism phase as the vertex shader. The active bore
       // on a rotating cluster is offset from the receiver's centreline.
-      const marks=Weapons.world(k,p.stack[p.slot],{...state,t,live:true,projectile:k==='rpg'})
+      const marks=Weapons.world(k,p.stack[p.slot],{...state,t,live:s.started,projectile:k==='rpg'})
       if(sustained&&p.stream){
         const fx=s.stream,laser=k==='laser'
         const scale=laser?1.41:Math.min(3.94,1.15+.231*fx.end)
@@ -177,13 +176,13 @@ const BreachArt=(()=>{
   function soldierPose(s,t){
     const pl=s.player, scale=1.1
     const x=pl.x
-    const poised=s.started?0:Math.sin(t*2.4+.66)*.19-.19
-    const recoil=s.started?pl.recoil:.29+.23*Math.sin(t*23)
+    const poised=s.started?0:Math.sin(t*1.36+.66)*.083
+    const lift=s.started?0:.064*Math.sin(t*1.82)-.106
     return {
       x:x-.063,y:.014,z:0,scale,yaw:-pl.lean*.086+poised*.35,pitch:0,roll:-pl.lean*.043,
-      t:t+.407,run:s.started?1:.67,lean:pl.lean+poised,recoil,
+      t:t+.407,run:s.started?1:0,lean:pl.lean+poised,recoil:pl.recoil,
       hit:clamp(s.flash*3,0,1),weapon:pl.key,cycle:pl.cycle,armed:false,
-      aimPitch:pl.aimPitch,aimYaw:pl.aimYaw
+      aimPitch:pl.aimPitch+lift,aimYaw:pl.aimYaw
     }
   }
   function human(p,s,t){
@@ -196,12 +195,12 @@ const BreachArt=(()=>{
     p.pop()
   }
   function companion(p,s,a,t,waiting=false){
-    const ph=a.phase||0,run=waiting?.045:1,flash=a.flash||0,age=waiting?1:a.age
+    const ph=a.phase||0,run=waiting||!s.started?0:1,flash=a.flash||0,age=waiting?1:a.age
     const k=(a.scale||1.075)*clamp(.78+age*1.11,.78,1)
     const yaw=waiting?Math.PI+Math.sin(t+ph)*.41:a.yaw*.54
     const lean=waiting?0:clamp(a.vx*.092,-1,1)
     const cycle=waiting?1:a.cycle,key=waiting?'rifle':a.key
-    const firing={cycle,t,live:!waiting,flash:a.beam?.life>0?.81+.19*flash:flash,heat:a.heat||0,projectile:key==='rpg'}
+    const firing={cycle,t,live:s.started&&!waiting,flash:a.beam?.life>0?.81+.19*flash:flash,heat:a.heat||0,projectile:key==='rpg'}
     const x=a.x,y=waiting?.152:.015,z=-a.d
     p.shade(x+.129,z+.1,1.24*k,.87*k,-.53)
     p.shade(x,z,.69*k,.41*k)
@@ -234,7 +233,7 @@ const BreachArt=(()=>{
     p.part('h',blue,0,1.628,0,.786,.594,.769)
     p.part('c',navy,0,1.544,0,.787,.102,.774)
     p.push(.188,1.135,-.428,.62,waiting?-.42:a.pitch,waiting?0:a.yaw*.46)
-    weapon(p,key,t,!waiting,firing)
+    weapon(p,key,t,firing.live,firing)
     if(!waiting){
       const q=p.stack[p.slot].elements
       const length=({car:1.25,rpg:1.36,ray:1.72,mg:1.363,fan:1.321,arc:1.2,laser:1.423,flame:1.31})[key]
@@ -297,7 +296,8 @@ const BreachArt=(()=>{
     p.pop()
     if(waiting)companion(p,s,e,t,true)
   }
-  function infected(p,e,t,warning){
+  function infected(p,e,t,s){
+    const {started,warning}=s
     const boss=e.key==='boss',lift=e.age?e.age/e.life:0
     const fall=clamp(lift*1.53,0,1)
     const spin=fall*(e.spin||0)
@@ -305,7 +305,7 @@ const BreachArt=(()=>{
     const crawl=e.variant===6,support=e.variant===8
     const y=lift?(e.y*(crawl ? .32:1)+.09+.19*fall*scale):.012-(e.emerging||0)**2*scale*10.32
     const forward=e.d<=2.8?clamp((2.8-e.d)*.62,0,1):0
-    const attack=boss&&warning?clamp(1-warning.remaining/warning.duration,0,1):
+    const attack=!started?.32+.065*Math.sin(e.phase+t*1.3):boss&&warning?clamp(1-warning.remaining/warning.duration,0,1):
                  Math.max(forward,.2+.45*(.5+.5*Math.sin(e.phase+t*2.37)))
     if(crawl){
       p.shade(e.x+.067,-e.d,1.09*scale,2.18*scale,e.steer)
@@ -317,14 +317,14 @@ const BreachArt=(()=>{
     p.body.zombie({
       x:e.x,y,z:-e.d,scale,yaw:e.steer+spin*.31,pitch:(crawl ? .085:support?1.097:1.51)*fall+(!lift?e.hit*.32:0),roll:spin,
       kind:e.key==='elite'?'a':e.key,variant:e.variant,t:t+e.phase,tint:clamp((lift-.69)/.31,0,1),
-      run:fall?0:e.key==='r'?1:boss ? .64:e.key==='a' ? .51:crawl ? .84:support ? .71:.72,hit:lift?0:clamp((e.hit-.043)*(boss?2.1:5.8),0,.59),attack
+      run:fall||!started?0:e.key==='r'?1:boss ? .64:e.key==='a' ? .51:crawl ? .84:support ? .71:.72,hit:lift?0:clamp((e.hit-.043)*(boss?2.1:5.8),0,.59),attack
     })
   }
 
   function hero(p,s,t){
     const {x,key,recoil,lean}=s.player
-    const a=t*14.7,bounce=(s.started ? .064:.025)*Math.sin(a*2)
-    const ready=s.started?1:.46
+    const a=t*14.7,bounce=s.started?.064*Math.sin(a*2):.006*Math.sin(t*3.6)
+    const ready=s.started?1:0
     p.shade(x+.09,.151,1.354,.95,-.47)
     p.shade(x,.055,.91,.55)
     p.push(x-.057,bounce*.498+.011,0,.528,-.108,-lean*.17,-lean*.105)
@@ -385,15 +385,16 @@ const BreachArt=(()=>{
     p.part('h',gold,-.821,2.669,.2,.111,.111,.111)
     p.pop()
     // Keep the muzzle above the right shoulder, pointing slightly inwards.
-    p.push(x+.339+lean*.025,.745+bounce*.5,-.555+recoil*.055,key==='car'?.507:.565,.044+recoil*.035,.19+lean*.052,0)
+    const lift=s.started?0:soldierPose(s,t).aimPitch
+    p.push(x+.339+lean*.025,.745+bounce*.5,-.555+recoil*.055,key==='car'?.507:.565,.044+recoil*.035+lift,.19+lean*.052,0)
     held(p,s,t)
     p.pop()
   }
 
-  function undead(p,e,t){
+  function undead(p,e,t,started){
     const boss=e.key==='boss', armored=e.key==='a'||e.key==='elite'||boss, fast=e.key==='r', bomb=e.key==='b'
-    const size=e.scale, beat=t*(fast?15:boss?5:9.8)+e.phase,jog=Math.sin(beat)
-    let bounce=.033*Math.sin(beat*2)
+    const size=e.scale, beat=t*(fast?15:boss?5:9.8)+e.phase,jog=started?Math.sin(beat):0
+    let bounce=started?.033*Math.sin(beat*2):.006*Math.sin(t*3.2+e.phase)
     const z=-e.d
     if(e.emerging)bounce-=e.emerging**2*size*10.32
     const hurt=e.hit>.047
@@ -824,7 +825,7 @@ const BreachArt=(()=>{
         c.globalAlpha=1
       }
     }
-    const fire=s.started?s.player.flash:.78+.22*Math.cos(t*31.5)
+    const fire=s.player.flash
     if(fire>.21&&!s.stream&&!s.ended){
       const a=project(s.muzzle.x,s.muzzle.d,s.muzzle.y)
       const r=({car:13,mg:14,fan:19,arc:12,ray:21,rpg:23,laser:11,flame:12})[s.player.key]*fire
@@ -1352,16 +1353,12 @@ const BreachArt=(()=>{
       if(e.dead||e.d>35||e.key==='!')continue
       if(e.key==='wall')roadblock(p,e,t)
       else if(e.key==='case')crate(p,e,t)
-      else if(p.body)infected(p,e,t,s.warning)
-      else undead(p,e,t)
+      else if(p.body)infected(p,e,t,s)
+      else undead(p,e,t,s.started)
     }
-    if(p.body)for(const e of s.falling)infected(p,e,t)
+    if(p.body)for(const e of s.falling)infected(p,e,t,s)
     barrage(p,s,t)
     for(const q of s.shots)bullet(p,q,s)
-    if(!s.started){
-      const shift=(t*8.65+.24)%1.19
-      for(let d=s.muzzle.d+shift;d<7.48;d+=1.19)bullet(p,{key:'car',x:0,d,core:true,dx:0},s)
-    }
     for(const q of s.debris)debris(p,q)
     if(s.player.guard>.05&& !s.reduced){
       p.part('t',0x89efff,s.player.x,.688+.39*Math.sin(t*9),0,1.2,1.15,.57,-PI/2)

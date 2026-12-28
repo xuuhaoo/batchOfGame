@@ -161,6 +161,7 @@ async function openGame(page,press,expected,number=1,random=false) {
   }else assert.equal(id,expected.id,'入口与实际游戏不符')
   assert.equal(page.url().split('?')[0],gameURL(game))
   assert.equal(new URL(page.url()).searchParams.get('mode'),null)
+  if(game.intro)await page.locator('#startup').waitFor({state:'detached'})
   const round=await page.locator('#round').innerText()
   assert.equal(round.replace(/\s/g,''),game.session?game.title:'第'+number+'关',id+' 进度或模式不符')
   assert((await page.title()).includes(game.title),'游戏标题不符')

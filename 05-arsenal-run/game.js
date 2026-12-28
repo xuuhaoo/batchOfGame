@@ -1299,29 +1299,15 @@ const BreachPhysics=(()=>{
       if(s.gate)gatePreview()
     }
     return {
-      step,down,move,key,up:release,cancel:release,gunKey:()=>player.key,active:()=>s.started&&!s.ended,
+      prepare:world.prepare,step,down,move,key,up:release,cancel:release,gunKey:()=>player.key,active:()=>s.started&&!s.ended,
       pauseOptions(sheet,btn){
-        if(world.software)return
+        if(!world.actors)return
         const entry=document.createElement('div')
         entry.className='rows'
         entry.innerHTML=btn('cast','角色图鉴','','levels')+btn('armory','武器试射','blue','bolt')
         sheet.insertBefore(entry,sheet.querySelector('.quiet'))
         entry.querySelector('[data-cmd=cast]').onclick=()=>Humans.gallery()
         const button=entry.querySelector('[data-cmd=armory]')
-        if(!world.actors){
-          const retry=document.createElement('button')
-          retry.className='key'
-          const options=[...entry.children]
-          entry.replaceChildren(retry)
-          async function prepare(){
-            retry.disabled=true
-            retry.textContent='正在加载角色与武器…'
-            if(await world.loadModels())entry.replaceChildren(...options)
-            else{retry.disabled=false;retry.textContent='重试加载角色与武器'}
-          }
-          retry.onclick=prepare
-          prepare()
-        }
         button.onclick=async()=>{
           if(typeof Armory==='undefined'){
             button.disabled=true
@@ -1341,7 +1327,9 @@ const BreachPhysics=(()=>{
       },
       after(dt){animate(dt);s.time+=dt},
       hint(){api.toast(spec.hint,3.6,161)},
-      draw(c,time){BreachArt.draw(world,c,s,s.started?s.time:s.reduced?0:time)},
+      draw(c,time){
+        if(world.actors||world.software)BreachArt.draw(world,c,s,s.started?s.time:s.reduced?0:time)
+      },
       state:s,stats:world.stats
     }
   }
