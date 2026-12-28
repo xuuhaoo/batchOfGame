@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#813f28">
+<title>小车飞越记 · 一笔画路</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23813f28'/%3E%3Cpath d='M24 16L49 32 24 48Z' fill='%23ff9640'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="./style.css">
+<script defer src="./arcade.js"></script>
+<script defer src="./planck.js"></script>
+<script defer src="./stroke.js"></script>
+<script defer src="./valley.js"></script>
+<script defer src="./levels.js"></script>
+<script defer src="./game.js"></script>
+</head>
+<body style="--theme:#ff9640;--ink:#813f28" data-id="02">
+<main id="stage">
+<h1 class="sr">小车飞越记</h1>
+<canvas id="scene" aria-hidden="true"></canvas>
+<canvas id="board" aria-label="一笔画路操作区" tabindex="0" aria-describedby="instructions">请使用支持 Canvas 的浏览器。</canvas>
+<p id="instructions" class="sr"></p>
+<header><button id="levels" class="round" aria-label="选择关卡"></button>
+<div id="status"><span id="round"></span><strong id="name"></strong></div>
+<button id="restart" class="round" aria-label="重玩本关"></button><button id="pause" class="round" aria-label="暂停与玩法说明"></button></header>
+<div id="toolbar"></div><p id="toast" role="status"></p>
+<noscript>请先启用 JavaScript，再开始游戏。</noscript>
+</main>
+<dialog aria-labelledby="sheet-title" id="sheet"></dialog>
+</body></html>

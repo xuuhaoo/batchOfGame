@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f5f4ed">
+<title>六号游戏厅 · 六款小游戏</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Crect width='80' height='80' rx='24' fill='%23183046'/%3E%3Cpath d='M54 12C32 12 15 27 15 47A24 24 0 1 0 33 24Q41 20 54 22ZM39 37A10 10 0 1 1 39 57A10 10 0 1 1 39 37' fill='%23ffce36'/%3E%3C/svg%3E">
+<style>
+ *{box-sizing:border-box}
+ :root{color-scheme:light;--ink:#142a3f;--orange:#ff5b2c;--gold:#ffce40;--paper:#f7f6ef;--gap:clamp(13px,1.6vw,23px)}
+ body{margin:0;color:var(--ink);font:650 1rem/1.5 'PingFang SC','Microsoft YaHei',system-ui,sans-serif;background-color:var(--paper);background-image:radial-gradient(#152d4611 .95px,transparent .99px);background-size:15px 15px}
+ main{inline-size:min(92%,1280px);margin:auto;display:flex;flex-direction:column;justify-content:center;min-block-size:100dvh;padding-block:clamp(28px,6dvh,64px)}
+ h1,h2,p{margin:0}
+ button,a{-webkit-tap-highlight-color:transparent;touch-action:manipulation;color:inherit}
+ button{cursor:pointer;font:inherit;padding:0;border:0}
+ a{display:block;text-decoration:none}
+ svg{display:block;flex:none}
+ a:focus-visible,button:focus-visible{outline:4px solid #0976c2;outline-offset:5px}
+ .topbar,.brand,.controls,.toggle,.choice,.dice,.cta,.info,.mark,.footer,.footer span{display:flex;align-items:center}
+ .topbar{justify-content:space-between;gap:20px;margin-block-end:clamp(24px,4dvh,44px)}
+ .brand{gap:15px}
+ .logo{inline-size:74px;block-size:auto;filter:drop-shadow(0 3px 0 #152a3f1e);transform:rotate(-8deg)}
+ h1{font-size:clamp(1.9rem,1.13rem + 1.78vw,3.07rem);font-weight:950;line-height:1.1;letter-spacing:.01em;-webkit-text-stroke:.033em currentColor}
+ .brand p{margin-block-start:6px;color:#4a5d6d;font-size:.93rem;letter-spacing:.08em}
+ .brand p b{color:#17405f}
+ .controls{gap:19px}
+ .toggle{padding:5px;border:2px solid #1c3045;border-radius:100px;background:#fff;box-shadow:0 3px #162d44;gap:2px}
+ .choice{border-radius:60px;min-block-size:43px;padding-inline:20px;gap:8px;background:#fff;font-weight:840;font-size:1.035rem}
+ .choice svg{inline-size:22px;block-size:22px}
+ .choice[aria-pressed=true]{background:var(--ink);color:#fff}
+ .choice[aria-pressed=true] svg{color:var(--gold)}
+ .dice{border-radius:100px;min-block-size:56px;padding-inline:20px;gap:9px;background:var(--gold);box-shadow:0 3px var(--ink),inset 0 3px 0 #ffe999;border:2px solid var(--ink);font-weight:850}
+ .dice:active,.game:active{translate:0 3px}
+ .shelf{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:calc(var(--gap) + 4px) var(--gap)}
+ .game{border-radius:23px;box-shadow:0 5px 0 var(--ink),0 11px 15px #1a375412;border:2.5px solid var(--ink);background:white;position:relative;isolation:isolate;transition:translate .19s ease,box-shadow .19s ease;container-type:inline-size}
+ article{position:relative;block-size:100%;border-radius:inherit;overflow:clip}
+ .game img{display:block;inline-size:100%;block-size:auto;aspect-ratio:5/3;object-fit:cover;border-block-end:2px solid var(--ink);box-sizing:content-box;transition:scale .4s ease}
+ .game h2{font-weight:900;line-height:1.28;font-size:1.42rem;font-size:clamp(1.25rem,.82rem + 3.3cqw,1.82rem);-webkit-text-stroke:.02em;letter-spacing:.01em;padding:17px 55px 0 18px}
+ .game p{font-size:.9rem;color:#516277;font-weight:600;margin:5px 54px 19px 18px}
+ .game .serial{position:absolute;inset-block-start:10px;inset-inline-start:10px;background:#10273ee6;font:900 .84rem/1 'Arial',sans-serif;letter-spacing:.04em;display:flex;align-items:center;justify-content:center;min-block-size:25px;min-inline-size:38px;border-radius:10px;color:#fff;border:1px solid #fff9;box-shadow:0 2px 3px #0002}
+ .play{position:absolute;border:2px solid var(--ink);background:#eef4f7;inset-inline-end:16px;inset-block-end:24px;inline-size:38px;block-size:38px;display:grid;place-content:center;border-radius:100%;box-shadow:0 2px var(--ink)}
+ .play svg,.cta svg{inline-size:20px;block-size:20px}
+ .featured{grid-column:span 2;background:#1159a4;color:white}
+ .featured article{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;isolation:isolate;padding:clamp(20px,4.25cqw,36px)}
+ .featured img{position:absolute;z-index:-2;inset-block:0;inset-inline-end:0;block-size:100%;inline-size:78%;border:0;object-position:center}
+ .featured article:before{content:'';position:absolute;z-index:-1;inset:0;background:linear-gradient(102deg,#074071 1%,#0d5597 30%,#135a9bb5 40%,#0b426e18 56%,transparent 73%)}
+ .featured article:after{content:'';position:absolute;inset:0 61% 0 0;background:radial-gradient(#fff2 1px,transparent 1.6px) 0/10px 10px;mask-image:linear-gradient(110deg,black,transparent 76%);z-index:-1}
+ .mark{gap:9px;padding:5px 12px;border-radius:10px;background:#103655;color:#fff;line-height:1.2;letter-spacing:.03em;font-size:.885rem;border:1px solid #6aa7db}
+ .mark b{color:#ffda51;font-family:Arial}
+ .game.featured h2{padding:0;margin:13px 0 5px;font-size:clamp(1.9rem,.84rem + 4.5cqw,3.1rem);font-weight:950;text-shadow:0 3px 0 #0c2a49,0 4px 12px #083261a6;letter-spacing:.014em;-webkit-text-stroke:.037em;line-height:1.24}
+ .game.featured p{margin:0 0 22px;color:white;text-shadow:0 2px 5px #062650aa;font-size:clamp(.94rem,.4rem + 1.5cqw,1.16rem)}
+ .cta{display:inline-flex;gap:9px;background:linear-gradient(#ffeb71,var(--gold));box-shadow:0 4px #0e2f4d,inset 0 -3px #e49d20;color:#192d3f;border:2px solid var(--ink);border-radius:15px;padding:11px 21px;font-size:1.11rem;font-weight:850}
+ .footer{display:flex;justify-content:space-between;margin-block-start:28px;color:#5c6b77;font-size:.86rem;font-weight:650;gap:14px;flex-wrap:wrap}
+ .footer span{gap:7px}
+ .footer svg{inline-size:17px;block-size:17px}
+ .footer .rule{flex:1;border-bottom:2px dotted #25354830}
+ .hidden{position:absolute;clip-path:inset(50%);inline-size:1px;block-size:1px;overflow:hidden;white-space:nowrap}
+ @media(hover:hover) and (prefers-reduced-motion:no-preference){
+  .game:hover{translate:0 -5px;box-shadow:0 8px 0 var(--ink),0 18px 24px #162d4416}
+  .game:hover .play,.game:focus-visible .play{background:var(--gold)}
+  .dice:hover svg{transform:rotate(-12deg)}
+  .choice[aria-pressed=false]:hover{background:#eaf1f7}
+  .featured:hover img{scale:1.04}
+ }
+ @container(max-width:259px){
+   .game:not(.featured) h2{padding:13px 42px 0 13px;font-size:clamp(1rem,.74rem + 3.3cqw,1.35rem)}
+   .game:not(.featured) p{font-size:.814rem;margin:4px 9px 14px 13px}
+   .play{inline-size:28px;block-size:28px;inset-block-end:37px;inset-inline-end:10px}
+   .play svg{inline-size:16px}
+ }
+ @container(max-width:189px){
+   .game:not(.featured) h2{padding:12px 8px 0 12px;font-size:1.045rem}
+   .game:not(.featured) p{margin:4px 8px 12px 12px;font-size:.75rem}
+   .play{inset-block-start:calc(60cqw - 36px);background:var(--gold);inset-inline-end:8px}
+   .game .serial{inset:7px auto auto 7px;min-inline-size:30px;min-block-size:22px;font-size:.72rem;border-radius:8px}
+ }
+ @container(max-width:480px){
+   .featured article{padding:19px 17px 21px}
+   .game.featured h2{font-size:clamp(1.52rem,.74rem + 4.2cqw,2.16rem);margin:10px 0 5px}
+   .game.featured p{font-size:.86rem;margin-block-end:16px}
+   .mark{font-size:.77rem;padding:4px 8px}
+   .cta{font-size:.91rem;padding:8px 14px;border-radius:12px;gap:5px}
+   .cta svg{inline-size:17px;block-size:17px}
+   .featured img{inline-size:76%;object-position:53% 50%}
+   .featured article:before{background:linear-gradient(102deg,#074071,#115492 32%,#11549255 54%,transparent 76%)}
+ }
+ @media(max-width:1000px){
+   main{inline-size:min(94%,860px)}
+   .logo{inline-size:62px}.brand{gap:10px}.controls{gap:12px}
+   .choice,.dice{font-size:.95rem;padding-inline:14px}
+   .shelf{grid-template-columns:repeat(2,minmax(0,1fr))}
+   .featured article{min-block-size:clamp(190px,39vw,294px)}
+   .featured img{inline-size:70%;object-position:50% 48%}
+ }
+ @media(max-width:750px){
+   main{inline-size:92%;padding-block:26px}
+   .topbar{align-items:stretch;flex-direction:column;gap:20px;margin-block-end:20px}
+   h1{font-size:2rem}.brand p{font-size:.82rem}
+   .controls{justify-content:space-between;gap:8px}.choice{min-block-size:36px;padding-inline:14px;font-size:.926rem;gap:5px}
+   .choice svg,.dice svg{inline-size:19px;block-size:19px}
+   .toggle{padding:3px}
+   .dice{min-block-size:46px;padding-inline:12px;gap:6px}
+   .game{border-radius:17px;box-shadow:0 4px var(--ink)}
+   .footer{font-size:.8rem;margin-block-start:21px;gap:6px}.footer .rule{display:none}
+ }
+ .featured.raid{background:#322445}
+ .featured.raid article:before{background:linear-gradient(103deg,#271f38 1%,#352547 27%,#3a2846db 36%,#32244230 51%,transparent 80%)}
+ .featured.raid img{inline-size:68%;object-position:42% 50%}
+ .featured.raid .mark{background:#281c39;border-color:#b696b6}
+ .featured.raid .cta{box-shadow:0 4px #180d28,inset 0 -3px #e49d20}
+ .featured.raid h2,.featured.raid p{text-shadow:0 2px 5px #26172cbb}
+ @media(max-width:540px){.featured.raid img{inline-size:73%;object-position:44% 50%}.featured.raid article:before{background:linear-gradient(104deg,#281b38 1%,#312241 25%,#3a2846c2 36%,#32244224 54%,transparent 80%)}}
+ @media(max-width:430px){.choice{padding-inline:10px}.featured img{inline-size:75%}}
+ @media(max-width:375px){.dice .more,.choice svg{display:none}.featured img{inline-size:80%}.choice{padding-inline:12px}.game{border-radius:16px}.footer{justify-content:center}}
+ @media(max-width:308px){.controls{flex-wrap:wrap}.game{min-inline-size:0}.shelf{display:flex;flex-direction:column}.brand p{letter-spacing:0}}
+ @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<svg aria-hidden="true" width="0" height="0" style="position:absolute">
+ <symbol id="play" viewBox="0 0 24 24"><path d="M6 5.2q0-3 3-1.5l12 6.9q2.45 1.4 0 2.9L9 20.3q-3 1.65-3-1.4z" fill="currentColor"/></symbol>
+ <symbol id="infinity" viewBox="0 0 24 24"><path d="M12 12C15 7 16 6.5 18.3 6.5C24 6.5 24 17.5 18.3 17.5C13.1 17.5 11 6.5 5.7 6.5C0 6.5 0 17.5 5.7 17.5C8 17.5 9 17 12 12Z" fill="none" stroke="currentColor" stroke-width="2.6"/></symbol>
+</svg>
+<main>
+ <header class="topbar">
+   <div class="brand">
+    <svg class="logo" viewBox="0 0 88 82" aria-hidden="true">
+      <path d="M15 22L27 6H65L78 24 86 58Q89 78 74 78Q66 78 55 65H30Q16 80 9 74Q1 69 4 55Z" stroke="#142a3f" stroke-width="4" fill="#ff613f"/>
+      <path d="M9 47Q8 15 29 10H63Q77 14 79 44L68 52H20Z" fill="#ff9461"/>
+      <rect x="9" y="13" width="70" height="48" fill="#fff8ea" stroke="#142a3f" stroke-width="4" rx="19"/>
+      <path d="M14 29H50L49 36H19Z" fill="#fae3c4"/>
+      <path d="M45 23C38 22 25 27 25 40C25 47 30 52 37 52C44 52 49 47 49 41C49 35 44 30 35 32Q38 29 45 29ZM37 37A4.4 4.4 0 1 1 37 46A4.4 4.4 0 1 1 37 37Z" fill="#142a3f"/>
+      <circle cx="66" cy="30" r="5.3" fill="#ff5831" stroke="#142a3f" stroke-width="2.5"/>
+      <circle cx="59" cy="44" r="5.3" fill="#ffd73d" stroke="#142a3f" stroke-width="2.5"/>
+    </svg>
+    <div><h1>六号游戏厅</h1><p>6 款游戏　127 个关卡　无限挑战</p></div>
+   </div>
+   <div class="controls">
+     <div class="toggle" role="group" aria-label="游玩模式">
+       <button class="choice" aria-pressed="true" data-mode="campaign"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 21V3m0 1q3-3 7-1t8 0v11q-4 2-8 0t-7 1" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" fill="none"/></svg>闯关</button>
+       <button class="choice" aria-pressed="false" data-mode="endless"><svg aria-hidden="true"><use href="#infinity"/></svg>无尽挑战</button>
+     </div>
+     <button class="dice"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24"><g transform="rotate(15 12 12)"><rect x="3" y="3" width="18" height="18" rx="5" stroke="currentColor" stroke-width="2.5" fill="#fff8e8"/><g fill="currentColor"><circle cx="8" cy="8" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="16" cy="16" r="1.6"/></g></g></svg><span>随机<span class="more">开玩</span></span></button>
+   </div>
+ </header>
+ <div class="shelf" aria-label="游戏列表">
+  <a class="game featured" href="./01-load-bridge/index.html?arcade=1" data-rank="01">
+   <article><img src="./studio/art/01.svg" alt="" width="800" height="480">
+    <span class="mark"><b>01</b> 画桥承重</span>
+    <h2>峡谷造桥局</h2><p>架拱立墩，放行重车队</p>
+    <span class="cta"><svg aria-hidden="true"><use href="#play"/></svg><span id="start">立即开玩</span></span>
+   </article>
+  </a>
+
+  <a class="game" href="./02-ink-road/index.html?arcade=1" data-rank="02">
+   <article>
+    <img src="./studio/art/02.svg" alt="" width="800" height="480">
+    <h2>小车飞越记</h2><p>画一条路，飞越峡谷</p>
+    <span class="serial">02</span>
+    <span class="play"><svg aria-hidden="true"><use href="#play"/></svg></span>
+   </article>
+  </a>
+  <a class="game" href="./03-honey-rescue/index.html?arcade=1" data-rank="03">
+   <article>
+    <img src="./studio/art/03.svg" alt="" width="800" height="480">
+    <h2>柴柴别怕</h2><p>画稳防线，挡住蜂群</p>
+    <span class="serial">03</span>
+    <span class="play"><svg aria-hidden="true"><use href="#play"/></svg></span>
+   </article>
+  </a>
+  <a class="game featured raid" href="./05-arsenal-run/index.html?arcade=1" data-rank="05">
+   <article><img src="./studio/art/05.svg" alt="" width="800" height="480">
+    <span class="mark"><b>05</b> 组队抗尸潮</span>
+    <h2>火力突围</h2><p>过门增兵，全队换装</p>
+    <span class="cta"><svg aria-hidden="true"><use href="#play"/></svg><span class="start-raid">开始突围</span></span>
+   </article>
+  </a>
+  <a class="game" href="./11-bolt-rescue/index.html?arcade=1" data-rank="11">
+   <article>
+    <img src="./studio/art/11.svg" alt="" width="800" height="480">
+    <h2>拆板救援队</h2><p>移动螺丝，救出小猫</p>
+    <span class="serial">11</span>
+    <span class="play"><svg aria-hidden="true"><use href="#play"/></svg></span>
+   </article>
+  </a>
+  <a class="game" href="./15-frost-camp/index.html?arcade=1" data-rank="15">
+   <article>
+    <img src="./studio/art/15.svg" alt="" width="800" height="480">
+    <h2>雪原守夜人</h2><p>守炉救人，扩建营地</p>
+    <span class="serial">15</span>
+    <span class="play"><svg aria-hidden="true"><use href="#play"/></svg></span>
+   </article>
+  </a>
+ </div>
+ <footer class="footer">
+  <span><svg aria-hidden="true"><use href="#infinity"/></svg><span id="explain" aria-live="polite">闯关后自动接入无尽挑战</span></span>
+  <i class="rule"></i>
+  <span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M4 3h12l5 5v13H4zM8 3v7h8V3M8 21v-7h9v7"/></svg><span id="local">关卡进度保存在本机</span></span>
+ </footer>
+</main>
+<script>
+'use strict'
+const links=[...document.querySelectorAll('.game')]
+const modes=[...document.querySelectorAll('.choice')]
+const dice=document.querySelector('.dice')
+let mode='campaign',recent=null
+try{
+  mode=localStorage.getItem('seven.mode')==='endless'?'endless':'campaign'
+  recent=localStorage.getItem('seven.last')
+}catch{document.querySelector('#local').textContent='浏览器未启用本地存档'}
+function update(id){
+  mode=id
+  for(const btn of modes)btn.setAttribute('aria-pressed',btn.dataset.mode===mode)
+  const endless=mode==='endless'
+  document.querySelector('.start-raid').textContent=endless?'无尽突围':'开始突围'
+  document.querySelector('#start').textContent=endless?'无尽开局':'立即开玩'
+  document.querySelector('#explain').textContent=endless?'每局有独立局号，可以重玩或换一局':'闯关后可以接着玩无尽挑战'
+  for(const item of links){
+    const to=new URL(item.href)
+    to.searchParams.set('mode',mode)
+    item.href=to.href
+    item.setAttribute('aria-label',item.querySelector('h2').textContent+'，'+(endless?'无尽挑战':'闯关')+'，'+item.querySelector('p').textContent)
+  }
+  try{localStorage.setItem('seven.mode',mode)}catch{document.querySelector('#local').textContent='本次浏览期间保留进度'}
+}
+modes.forEach(btn=>btn.addEventListener('click',()=>update(btn.dataset.mode)))
+links.forEach(card=>card.addEventListener('click',()=>{
+ recent=card.dataset.rank
+ try{localStorage.setItem('seven.last',recent)}catch{}
+}))
+dice.addEventListener('click',()=>{
+ const choices=links.filter(a=>a.dataset.rank!==recent)
+ choices[Math.floor(Math.random()*choices.length)].click()
+})
+update(mode)
+</script>
+</body>
+</html>
