@@ -96,12 +96,9 @@ const BreachPhysics=(()=>{
   const {project}=Causeway
   const {gravity,touch,recoil,impulse}=BreachPhysics
   const health=3,limit=3.47
-  let world,armoryLoad
+  let world
   function create(api,spec,index){
-    if(!world){
-      world=Causeway.create(api.scene)
-      if(world.actors)Humans.ready.then(api.draw)
-    }
+    if(!world)world=Causeway.create(api)
     const random=rng((index+1)*93281)
     const player={radius:.26,x:0,goal:0,key:'car',mod:null,first:null,hp:health,guard:0,pickupGuard:0,
       lean:0,recoil:0,spring:0,springV:0,flash:0,cool:0,side:0,vx:0,heat:0,cycle:1,period:1,eject:0,
@@ -1304,25 +1301,33 @@ const BreachPhysics=(()=>{
     return {
       step,down,move,key,up:release,cancel:release,gunKey:()=>player.key,active:()=>s.started&&!s.ended,
       pauseOptions(sheet,btn){
-        if(!world.actors)return
+        if(world.software)return
         const entry=document.createElement('div')
         entry.className='rows'
         entry.innerHTML=btn('cast','角色图鉴','','levels')+btn('armory','武器试射','blue','bolt')
         sheet.insertBefore(entry,sheet.querySelector('.quiet'))
         entry.querySelector('[data-cmd=cast]').onclick=()=>Humans.gallery()
         const button=entry.querySelector('[data-cmd=armory]')
+        if(!world.actors){
+          const retry=document.createElement('button')
+          retry.className='key'
+          const options=[...entry.children]
+          entry.replaceChildren(retry)
+          async function prepare(){
+            retry.disabled=true
+            retry.textContent='正在加载角色与武器…'
+            if(await world.loadModels())entry.replaceChildren(...options)
+            else{retry.disabled=false;retry.textContent='重试加载角色与武器'}
+          }
+          retry.onclick=prepare
+          prepare()
+        }
         button.onclick=async()=>{
           if(typeof Armory==='undefined'){
             button.disabled=true
             button.textContent='正在加载试射场…'
-            // Multiple visits to the pause menu share an in-flight request.
             // A late response must not open a gallery over a resumed battle.
-            if(!armoryLoad)armoryLoad=new Promise(resolve=>{
-              const tag=document.importNode(document.getElementById('load-armory').content.firstElementChild,true)
-              tag.onload=tag.onerror=()=>{tag.remove();armoryLoad=null;resolve()}
-              document.head.append(tag)
-            })
-            await armoryLoad
+            await api.loadScripts('armory','auto')
             if(!button.isConnected||!sheet.open)return
             button.disabled=false
             // Disabling the trigger while waiting blurs it. Restore the
@@ -1342,6 +1347,7 @@ const BreachPhysics=(()=>{
   }
   Game.start({
     title:'火力突围',levels:Arsenal.levels,endless:Arsenal.endless,create,
+    sounds:{gun:GunEffects.play},
     assist:'慢速模式',assistHelp:'慢速模式会降低战斗速度，星级规则不变。',
     help:'拖动、点目标或用方向键横移。全队自动射击，走进青色圈救人。门牌按队长所在位置预告结果。\n算式按全队计算，除法舍去余数，至少保留队长。最多 24 人，超编每 6 人转一层护盾，零头也算。盾先抵伤，队员再挡，独自时扣生命。\n队长打箱，全队换枪，新队员也领同款。每组限取一把。第二次开箱后，全队保留首把的附加能力。\n黄黑井盖亮起会有伏击，准备集火。红条锁定后让队长移开。限时击退巨尸得一星，拿齐空投、人数达标各加一星。'
   })

@@ -565,7 +565,6 @@ const FrostCamp = (() => {
     }
     cameraStep(s)
     const view=FrostView.make(api,s)
-    s.canPreview=view.webgl
     const hud=makeHud(s,api)
     const town=FrostTown.create(s,api,cap,travel)
     let fishing=null
@@ -850,7 +849,7 @@ const FrostCamp = (() => {
       const pointer=direction(s)
       if(pointer&&Math.abs(x-pointer.x)<36&&Math.abs(y-pointer.y)<20){order(pointer.n,pointer.job);return}
       const hero=screen(s,p.x,p.y)
-      if(!s.started&&s.canPreview&&(Math.hypot(x-hero.x,y-hero.y+19)<23)){
+      if(!s.started&&view.webgl&&(Math.hypot(x-hero.x,y-hero.y+19)<23)){
         press={x,y,portrait:true}
         return
       }
@@ -911,7 +910,7 @@ const FrostCamp = (() => {
         return
       }
       if(code==='KeyN')return cityHall()
-      if(code==='KeyV'&&!s.started&&s.canPreview&&!s.map)openPose()
+      if(code==='KeyV'&&!s.started&&view.webgl&&!s.map)openPose()
       if(code==='KeyF')order(s.fire,'feed')
       if(code==='KeyE')order(s.fire,'upgrade')
       if(code==='KeyC')order(s.fire,'return')

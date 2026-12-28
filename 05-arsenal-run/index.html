@@ -5,6 +5,15 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#352947">
 <title>火力突围 · 组队抗尸潮</title>
+<style>
+#startup:not([hidden]){position:fixed;inset:0;z-index:9;display:grid;justify-items:center;align-content:center;gap:14px;text-align:center;color:#fffaf1;background:radial-gradient(ellipse at 50% 38%,#ffffff13,transparent 64%),var(--ink);padding:24px}
+#startup strong{font-size:clamp(30px,9vw,48px);letter-spacing:.1em;text-indent:.1em}
+#startup p{font-size:15px;font-weight:500;max-width:22em;line-height:1.75;margin:0 0 14px}
+#startup progress{width:min(76vw,300px);height:10px;accent-color:var(--theme)}
+#startup span{font-size:14px;color:#fffbe6cc;font-variant-numeric:tabular-nums}
+#startup button:not([hidden]){padding:0 24px;border:1px solid var(--theme);border-radius:4px;color:inherit}
+#startup [hidden]{display:none}
+</style>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23352947'/%3E%3Cpath d='M24 16L49 32 24 48Z' fill='%23ff6630'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="./style.css?v=f16bdb2d">
 <template id="atlases">
@@ -14,20 +23,18 @@
 <script data-batch="2" data-atlas="attire" fetchpriority="low" src="./hero-art-attire.js?v=7a72a9f6"></script>
 <script data-batch="2" data-atlas="attireBack" fetchpriority="low" src="./hero-art-attireBack.js?v=a12ab345"></script>
 </template>
-<script defer src="./arcade.js?v=9438f595"></script>
+<template id="load-models"><script defer src="./weapons.js?v=7433c5ed"></script><script defer src="./sculpt.js?v=32b718b5"></script><script defer src="./humans.js?v=c7a08db"></script></template>
+<template id="load-armory"><script defer src="./armory.js?v=de03f9a3"></script></template>
+<script defer src="./arcade.js?v=39ee232c"></script>
 <script defer src="./three.js?v=cca54e24"></script>
 <script defer src="./gunfx.js?v=1695491"></script>
-<script defer src="./weapons.js?v=7433c5ed"></script>
-<template id="load-armory"><script defer src="./armory.js?v=de03f9a3"></script></template>
-<script defer src="./sculpt.js?v=32b718b5"></script>
-<script defer src="./humans.js?v=c7a08db"></script>
-<script defer src="./mini3d.js?v=703800f6"></script>
+<script defer src="./mini3d.js?v=ae203ba8"></script>
 <script defer src="./front.js?v=2a8b523f"></script>
 <script defer src="./campaign.js?v=346ee797"></script>
 <script defer src="./levels.js?v=a1178dbd"></script>
-<script defer src="./game.js?v=ba13f5f6"></script>
+<script defer src="./game.js?v=3193108c"></script>
 </head>
-<body style="--theme:#ff6630;--ink:#352947" data-id="05">
+<body style="--theme:#ff6630;--ink:#352947" data-id="05" data-save-version="2">
 <main id="stage">
 <h1 class="sr">火力突围</h1>
 <canvas id="scene" aria-hidden="true"></canvas>
@@ -40,4 +47,40 @@
 <noscript>请先启用 JavaScript，再开始游戏。</noscript>
 </main>
 <dialog aria-labelledby="sheet-title" id="sheet"></dialog>
+<aside id="startup" hidden>
+  <strong>火力突围</strong><p>左右滑动带队过门，打开空投箱给全队换枪。</p>
+  <progress aria-label="启动文件" value="0"></progress>
+  <span role="status">正在准备游戏</span>
+  <button type="button" hidden>重新加载</button>
+</aside>
+<script>
+(()=>{
+ const panel=document.getElementById('startup'),stage=document.getElementById('stage')
+ const bar=panel.querySelector('progress'),status=panel.querySelector('span'),retry=panel.querySelector('button')
+ panel.hidden=false
+ stage.inert=true
+ const scripts=Array.from(document.scripts).filter(s=>s.defer)
+ bar.max=scripts.length
+ retry.onclick=()=>location.reload()
+ const slow=setTimeout(()=>{retry.hidden=false},12000)
+ function fail(){
+   bar.hidden=true
+   status.textContent='游戏启动失败，请检查网络后重试'
+   retry.hidden=false
+ }
+ for(const script of scripts){
+   script.onerror=fail
+   script.onload=()=>{if(!bar.hidden)status.textContent='已加载启动文件 '+(++bar.value)+' / '+bar.max}
+ }
+ addEventListener('error',fail)
+ document.addEventListener('DOMContentLoaded',()=>{
+   clearTimeout(slow)
+   removeEventListener('error',fail)
+   const missingStyle=Array.from(document.querySelectorAll('link[rel=stylesheet]')).some(link=>!link.sheet)
+   if(bar.hidden||!document.getElementById('round').textContent||missingStyle)return fail()
+   stage.inert=false
+   panel.remove()
+ })
+})()
+</script>
 </body></html>
