@@ -4,6 +4,7 @@ const FrostTown=(()=>{
   const keys=['food','wood','gold','stone'],names=['食','木','金','石'],queueLimit=8
   const cost=c=>c.map((n,i)=>n?n+names[i]:'').filter(Boolean).join(' ')||'免费'
   // group, title, age, cost, width in tiles, hp, build time, atlas, ability.
+  const fronts=[{x:0,y:1,name:'南'},{x:-1,y:0,name:'西'},{x:0,y:-1,name:'北'},{x:1,y:0,name:'东'}]
   const defs={
     center:['经济','城镇中心',3,[0,200,0,140],3,1550,30,'c0','训练村民、收取所有物资。增加 12 人口，驻民加强齐射。'],
     house:['经济','民居',1,[0,35],2,250,7,'p2','增加 7 人口，解除训练队列的人口限制。'],
@@ -24,8 +25,8 @@ const FrostTown=(()=>{
     forge:['军务','铁匠铺',2,[0,80,30],2,440,12,'t11','解锁武器、甲胄与弩机改进。每座使步兵训练加快 10%，至多两座。'],
     university:['军务','学院',3,[0,125,80],2,550,18,'c9','解锁弹道学、工程与火药。每座提高研究速度 20%，至多两座。'],
     abbey:['军务','修道院',3,[0,110,60],2,470,14,'t14','训练医师。持续治疗附近 5 格内的友军，医师可随队出战。'],
-    wall:['城防','城墙',1,[0,9],1,210,3,'w','点按单段或拖动连筑。城镇时代升石墙，王国时代升加固墙。'],
-    gate:['城防','城门',1,[0,30,0,10],1,310,6,'c15','友军自动通过，阻止敌军。可切换常开，也可以把现有墙改为门。'],
+    wall:['城防','城墙',1,[0,9],1,1200,3,'w','拖动连筑，可升级两次。拦截敌方枪炮与弩矢，弓箭、投石和塔楼可越墙。脱战 5 秒后可抢修。'],
+    gate:['城防','城门',1,[0,30,0,10],1,960,6,'c15','友军自动通行。常开时敌兵与直射火力可穿过。比同级墙少两成耐久，脱战 5 秒后可抢修。'],
     tower:['城防','箭楼',1,[0,60,0,35],1,440,12,'t4','射程 6 格，快速攻击轻装目标。可驻民、升级、设置优先目标。'],
     watch:['城防','烽火台',2,[0,56,0,10],1,280,7,'t5','扩展 11 格视野。增加 8 秒预警，附近防御塔加 1 格射程。'],
     keep:['城防','弩楼',2,[0,65,30,55],1,610,14,'t6','穿甲弩矢减速骑兵，便于相邻箭楼和炮楼集火。'],
@@ -75,12 +76,14 @@ const FrostTown=(()=>{
   const canTrain={center:['villager'],dock:['boat','galley','ballista','transport','warship'],market:['trader'],barracks:['spear','sword','banner'],range:['archer','crossbow','musketeer'],
     stable:['scout','horsebow','knight','lancer'],workshop:['ram','onager','gunner','cannon'],abbey:['healer'],castle:['banner','knight'],cavalry:['knight','lancer'],factory:['cannon','gunner','onager'],priory:['healer']}
   const fort=t=>['wall','gate','tower','keep','castle','cannonTower','watch','bastion','center'].includes(t)
+  const barrier=t=>t==='wall'||t==='gate'
   const joinsWall=(b,side)=>b?.side===side&&['wall','gate','tower','keep','watch','cannonTower'].includes(b.type)
   const slots=t=>({center:12,castle:14,bastion:8,tower:5,keep:5,cannonTower:5,house:4})[t]||0
   const weapons={center:[5.4,10,2],tower:[6,15,1.1],keep:[6.4,22,1.45],cannonTower:[7.3,53,3.4],castle:[7,21,1.38],bastion:[5.6,14,1.6]}
   function create(g){
     const {dist,range}=FrostMap
     const {s,map}=g
+    for(const b of s.buildings)b.dir&=3
     const faction=i=>s.factions[i]
     const all=(side,t)=>s.buildings.filter(b=>b.hp>0&&b.side===side&&b.built&&(!t||b.type===t))
     const has=(side,t)=>s.buildings.some(b=>b.hp>0&&b.built&&b.type===t&&b.side===side)
@@ -127,33 +130,43 @@ const FrostTown=(()=>{
       if(type==='wall'&&faction(side).nation===0)list[1]=6
       return list
     }
-    function locked(type,side){
-      const d=defs[type],e=faction(side)
+    // Placement, AI and the age guide share the same ordered prerequisites.
+    // Only completed buildings and finished research count towards an age.
+    function requirements(type,side){
+      const d=defs[type],e=faction(side),checks=[]
+      const needs=(...types)=>checks.push({kind:'build',types,ok:types.some(t=>has(side,t)),
+        reason:(d.group==='地标'?'先建':'先修建')+types.map(t=>defs[t].name).join('或')})
       if(d.group==='地标'){
-        if(e.age+1!==d.age)return '只能选择下一时代的地标'
-        if(s.buildings.some(b=>b.side===side&&b.hp>0&&!b.built&&defs[b.type].group==='地标'))return '已有地标正在建造'
-        if(d.age===3){
-          if(!has(side,'market'))return '先建市场'
-          if(!has(side,'forge')&&!has(side,'range'))return '先建铁匠铺或靶场'
-          if(Object.keys(e.tech).length<2)return '先研究两项科技'
+        const site=s.buildings.find(b=>b.side===side&&b.hp>0&&!b.built&&defs[b.type].group==='地标')
+        checks.push({kind:'next',ok:e.age+1===d.age,reason:'只能选择下一时代的地标'},
+          {kind:'site',site,ok:!site,reason:'已有地标正在建造'})
+        if(d.age===3){needs('market');needs('forge','range')}
+        if(d.age===4)needs('university')
+        if(d.age>=3){
+          const goal=d.age===3?2:5,count=Object.keys(e.tech).length
+          checks.push({kind:'research',goal,count,ok:count>=goal,reason:d.age===3?'先研究两项科技':'先研究五项科技'})
         }
-        if(d.age===4){
-          if(!has(side,'university'))return '先建学院'
-          if(Object.keys(e.tech).length<5)return '先研究五项科技'
-          if(!side&&!g.realm.allies().length)return '先与大陆任一城邦结盟'
-          if(!side&&!s.world.supplied)return '等待首批盟约物资送达'
-        }
-      }else if(d.age>e.age)return '需'+FrostMap.ages[d.age-1]
-      if(type==='wonder'&&s.buildings.some(b=>b.type===type&&b.side===side&&b.hp>0))return '已有一座大圣堂'
-      if(['net','ice','smoke'].includes(type)&&!has(side,'dock'))return '先修建船坞'
-      if(type==='cannonTower'&&!has(side,'forge'))return '先修建铁匠铺'
-      return ''
+        if(d.age===4&&!side)checks.push(
+          {kind:'ally',ok:g.realm.allies().length>0,reason:'先与大陆任一城邦结盟'},
+          {kind:'supply',ok:!!s.world.supplied,reason:'等待首批盟约物资送达'})
+      }else checks.push({kind:'age',ok:d.age<=e.age,reason:'需'+FrostMap.ages[d.age-1]})
+      if(type==='wonder'){
+        const site=s.buildings.find(b=>b.type===type&&b.side===side&&b.hp>0)
+        checks.push({kind:'unique',site,ok:!site,reason:'已有一座大圣堂'})
+      }
+      if(['net','ice','smoke'].includes(type))needs('dock')
+      if(type==='cannonTower')needs('forge')
+      return {checks,lock:checks.find(c=>!c.ok)?.reason||''}
     }
-    function footprint(type,x,y){
+    function locked(type,side){
+      return requirements(type,side).lock
+    }
+    // Quarter turns face +y, -x, -y and +x. Every footprint is square.
+    function footprint(type,x,y,dir=0){
       const size=defs[type].size,f=size%2?0:.5
-      return {type,x:Math.round(x-f)+f,y:Math.round(y-f)+f,size}
+      return {type,x:Math.round(x-f)+f,y:Math.round(y-f)+f,size,dir:dir&3}
     }
-    function site(b,side,plan=[b],suggested=false){
+    function site(b,side,plan=[b],suggested=false,moving=null){
       let error=''
       map.cells(b,(x,y)=>{
         if(!map.inside(x,y))error='超出疆界'
@@ -165,13 +178,14 @@ const FrostTown=(()=>{
       })
       if(error)return error
       if(b.type==='dock'&&(Math.abs(b.y-map.river(b.x))>4.85||map.deck(b.x)))return '船坞需贴近河岸，避开桥面'
-      if(s.buildings.some(v=>v.hp>0&&Math.abs(b.x-v.x)<(b.size+v.size)/2&&Math.abs(b.y-v.y)<(b.size+v.size)/2))return '与已有建筑重叠'
+      if(s.buildings.some(v=>v!==moving&&v.hp>0&&Math.abs(b.x-v.x)<(b.size+v.size)/2&&Math.abs(b.y-v.y)<(b.size+v.size)/2))return '与已有建筑重叠'
       if(s.nodes.some(n=>n.stock>0&&n.kind!=='fish'&&range(n,b)<.15))return '先避开资源点'
       if(s.posts.some(p=>range(p,b)<1.1))return '据点周围需留出通道'
       if(s.buildings.some(v=>v.side!==side&&v.hp>0&&v.type==='center'&&dist(v,b)<6))return '太靠近对方城镇中心'
       if(side===0&&g.army&&!g.army.seen(b))return '先派人探索这片土地'
       if(b.type!=='farm'&&b.type!=='trap'){
-        const open=(x,y)=>map.free(x,y,side)&&!plan.some(p=>Math.abs(p.x-x)<p.size/2&&Math.abs(p.y-y)<p.size/2)
+        const open=(x,y)=>(map.free(x,y,side)||moving&&map.inside(x,y)&&map.blocks[map.index(x,y)]===moving)&&
+          !plan.some(p=>Math.abs(p.x-x)<p.size/2&&Math.abs(p.y-y)<p.size/2)
         const edge=(b.size+1)/2
         let space=false
         for(let d=-edge;d<=edge;d++){
@@ -215,7 +229,7 @@ const FrostTown=(()=>{
       const crew=requireCrew&&s.units.filter(u=>u.side===side&&u.type==='villager'&&u.hp>0&&!u.inside&&!u.alert)
       for(let r=0;r<=radius;r++)for(let j=-r;j<=r;j++)for(let i=-r;i<=r;i++){
         if(Math.max(Math.abs(i),Math.abs(j))!==r)continue
-        const b=footprint(type,p.x+i,p.y+j)
+        const b=footprint(type,p.x+i,p.y+j,p.dir)
         if(!site(b,side,[b],true)&&(!crew||crew.some(u=>map.reachable(u,b,1))))return b
       }
       return null
@@ -223,21 +237,99 @@ const FrostTown=(()=>{
     function maxHp(type,side,lv){
       let k=1
       if(fort(type)&&faction(side).tech.stonework)k*=1.35
-      if(type==='wall'||type==='gate')k*=[1,2.35,3.9][lv-1]
+      if(barrier(type))k*=[1,1.9,3][lv-1]
       else k*=1+(lv-1)*.56
       return Math.round(k*defs[type].hp)
     }
+    function resizeHp(b,keepRatio){
+      const max=maxHp(b.type,b.side,b.lv)
+      if(max===b.max)return
+      if(!(b.max>0))b.hp=Math.min(max,b.hp)
+      else b.hp=keepRatio?Math.min(1,b.hp/b.max)*max:b.hp+max-b.max
+      b.max=max
+    }
+    // Preserve damage and construction progress when loading older cities.
+    for(const b of s.buildings)if(b.hp>0&&barrier(b.type)){
+      if(![1,2,3].includes(b.lv))b.lv=1
+      resizeHp(b,true)
+    }
     function building(side,point,ready=false){
       const {type,x,y,size}=point,d=defs[type],max=maxHp(type,side,1)
-      const b={id:s.next++,type,x,y,size,side,hp:ready?max:max*.18,max,built:ready,work:ready?1:0,lv:1,
+      const b={id:s.next++,type,x,y,size,dir:point.dir&3,side,hp:ready?max:max*.18,max,built:ready,work:ready?1:0,lv:1,
         queue:[],cool:0,priority:0,open:false,locked:false,flash:0,shot:0}
       s.buildings.push(b)
+      occupy(b)
+      return b
+    }
+    function occupy(b){
       if(s.ruins?.length)s.ruins=s.ruins.filter(v=>Math.abs(v.x-b.x)>=(v.size+b.size)*.5||Math.abs(v.y-b.y)>=(v.size+b.size)*.5)
       map.rebuild()
-      for(const u of s.units)if(!u.boat&&u.hp>0&&range(u,b)===0){
-        const p=map.nearest(u,u.side);if(p)Object.assign(u,p)
+      for(const u of s.units){
+        if(u.boat||u.hp<=0)continue
+        if(u.inside===b.id){
+          u.x=b.x;u.y=b.y;u.home={x:b.x,y:b.y};u.path=null
+        }else if(!u.inside&&range(u,b)===0){
+          const p=map.nearest(u,u.side)
+          if(p){
+            Object.assign(u,p);u.path=null
+            if(!u.side&&u.home&&range(u.home,b)===0)u.home={...p}
+          }
+        }
+        if(u.target===b.id){
+          u.path=null
+          if(u.goal)u.goal={x:b.x,y:b.y}
+        }
       }
-      return b
+    }
+    function relocationError(b,point){
+      if(!b||b.side!==0||b.hp<=0||!s.buildings.includes(b))return '只能调整我方现有建筑'
+      if(!Number.isFinite(point?.x)||!Number.isFinite(point?.y)||point.type&&point.type!==b.type)return '请选择迁入位置'
+      const p=footprint(b.type,point.x,point.y)
+      if(p.x===b.x&&p.y===b.y)return ''
+      if(b.fire>0)return '建筑正在起火，请先灭火'
+      if(b.flash>0||b.hitAt!=null&&s.time-b.hitAt<6)return '建筑刚受攻击，请脱离战斗后再搬迁'
+      if(b.shot>0||s.shots.some(a=>a.source===b.id||a.side&&(a.target===b.id||
+        a.radius>0&&range({x:a.tx,y:a.ty},b)<=a.radius)))return '建筑正在交战，暂时不能搬迁'
+      if((p.y-map.river(p.x))*(b.y-map.river(b.x))<0)return '建筑不能跨河搬迁'
+      // Check vision before querying occupancy. A preview must not reveal
+      // resources, structures or troops outside the player's field of view.
+      let error=''
+      map.cells(p,(x,y)=>{
+        if(!map.inside(x,y))error='超出疆界'
+        else if(!error&&!g.army.visible({x,y}))error='请先派人侦察迁入位置'
+      })
+      if(error)return error
+      error=site(p,0,[p],false,b)
+      if(error)return error
+      if(!b.built&&!s.units.some(u=>!u.side&&u.type==='villager'&&u.hp>0&&!u.inside&&map.reachable(u,p,1)))
+        return '村民无法到达迁入工地，请先留出通路'
+      if(s.shots.some(a=>a.side&&a.radius>0&&range({x:a.tx,y:a.ty},p)<=a.radius))return '迁入位置正在遭到炮击'
+      const coverage=b.built&&weapons[b.type]?g.army.reach(b):0
+      for(const u of s.units){
+        if(!u.side||u.hp<=0||u.inside)continue
+        if(u.focus===b.id||u.aim?.target===b.id||u.job==='attack'&&u.target===b.id)return '建筑正被敌军攻击'
+        if(!g.army.visible(u))continue
+        if(range(u,p)===0)return '迁入位置有敌军占据'
+        const r=Math.max(coverage,5,g.army.reach(u)+2)
+        if(range(u,b)<=r||range(u,p)<=r)return '附近有敌军，请远离战场再搬迁'
+      }
+      for(const v of s.buildings)if(v.side&&v.hp>0&&v.built&&weapons[v.type]&&g.army.visible(v)){
+        const r=Math.max(coverage,g.army.reach(v)+1)
+        if(range(v,p)<=r||range(v,b)<=r)return '建筑不能在敌方火力范围内搬迁'
+      }
+      return ''
+    }
+    function relocate(b,point){
+      const error=relocationError(b,point)
+      if(error)return error
+      const p=footprint(b.type,point.x,point.y,point.dir??b.dir)
+      b.dir=p.dir
+      if(b.x===p.x&&b.y===p.y)return ''
+      b.x=p.x;b.y=p.y
+      if(b.main)Object.assign(map.home[0],{x:b.x,y:b.y})
+      occupy(b)
+      g.army.reveal()
+      return ''
     }
     function upgradeCost(b){
       if(['wall','gate'].includes(b.type))return b.lv===1?[0,0,0,b.type==='gate'?25:10]:[0,0,15,22]
@@ -252,8 +344,7 @@ const FrostTown=(()=>{
       if(!pay(side,due))return false
       if(toGate)b.type='gate'
       else b.lv++
-      const max=maxHp(b.type,b.side,b.lv)
-      b.hp+=max-b.max;b.max=max
+      resizeHp(b,barrier(b.type))
       map.rebuild()
       return true
     }
@@ -336,6 +427,7 @@ const FrostTown=(()=>{
         if(!side&&workers.length&&finishFirst(workers[0]))append=true
       }
       if(!workers.length)return fail('需要可派遣的村民')
+      if(!side&&points.length===1&&!workers.some(u=>map.reachable(u,points[0],1)))return fail('村民无法到达工地，请先留出通路')
       const due=price(type,side).map(n=>n*points.length)
       if(!pay(side,due))return fail('资源不足 · '+cost(due))
       const targets=points.map(p=>building(side,p))
@@ -413,9 +505,7 @@ const FrostTown=(()=>{
         if(!b.side&&q.key!=='villager')s.stats.trained++
       }else{
         e.tech[q.key]=true
-        if(q.key==='stonework')for(const v of s.buildings)if(v.side===b.side&&fort(v.type)&&v.hp>0){
-          const max=maxHp(v.type,v.side,v.lv);v.hp*=max/v.max;v.max=max
-        }
+        if(q.key==='stonework')for(const v of s.buildings)if(v.side===b.side&&fort(v.type)&&v.hp>0)resizeHp(v,true)
         if(!b.side)g.event(tech[q.key][0]+'研究完成',b)
         e.xp+=18
       }
@@ -471,6 +561,7 @@ const FrostTown=(()=>{
       }
       u.kind=resourceKind(n)
       if(!map.walk(u,n,n.kind==='fish'?3.08:n.type==='farm'?.52:.86,dt,false,v))return
+      if(!u.walking)map.turn(u,n.x-u.x,n.y-u.y,dt)
       let k=1
       switch(u.kind){
         case 'wood':
@@ -505,6 +596,9 @@ const FrostTown=(()=>{
         if(previous)u.workAfter=s.time+8
       }
     }
+    // The full repair bill scales with level, including after stonework.
+    const repairWood=b=>barrier(b.type)?(b.lv*5+(b.type==='gate'?10:0))/b.max:.042
+    const underSiege=b=>barrier(b.type)&&b.hitAt>s.time-5
     function work(u,dt){
       const e=faction(u.side)
       if(u.job==='gather')return gather(u,dt)
@@ -519,7 +613,12 @@ const FrostTown=(()=>{
         if(v){u.target=v.id;return}
         return resumeWork(u,b)
       }
+      if(u.job==='repair'&&underSiege(b)){
+        if(u.autoTask||u.side)resumeWork(u)
+        return
+      }
       if(!map.walk(u,b,1,dt,false,u.speed*(e.tech.handcart?1.18:1)))return
+      if(!u.walking)map.turn(u,b.x-u.x,b.y-u.y,dt)
       u.work=1
       if(u.job==='build'){
         const team=s.units.filter(v=>v.job==='build'&&v.target===b.id&&range(v,b)<=1&&v.hp>0).length
@@ -528,8 +627,9 @@ const FrostTown=(()=>{
         b.work+=inc;b.hp=Math.min(b.max,b.hp+b.max*.82*inc)
         if(b.work>=1-.0001)complete(b)
       }else{
-        const inc=Math.min(b.max-b.hp,32*dt*(!u.side&&g.realm.bonus(4)&&defs[b.type].group==='城防'?1.35:1))
-        if(e.stock.wood>=inc*.042){b.hp+=inc;e.stock.wood-=inc*.042;b.fire=Math.max(0,(b.fire||0)-dt*6)}
+        const inc=Math.min(b.max-b.hp,(barrier(b.type)?48:32)*dt*(!u.side&&g.realm.bonus(4)&&defs[b.type].group==='城防'?1.35:1))
+        const wood=inc*repairWood(b)
+        if(e.stock.wood>=wood){b.hp+=inc;e.stock.wood-=wood;b.fire=Math.max(0,(b.fire||0)-dt*6)}
         else if(u.side)task(u,null)
         else{
           if(!u.autoTask)g.message('木材不足，抢修暂停')
@@ -617,7 +717,7 @@ const FrostTown=(()=>{
       for(const b of s.buildings){
         if(b.side||b.hp<=0||covered.has(b.id))continue
         if(b.built){
-          if(!(b.automatic??enabled)||b.hp>=b.max-.01||bank.wood<Math.min(1,(b.max-b.hp)*.042))continue
+          if(!(b.automatic??enabled)||b.hp>=b.max-.01||underSiege(b)||bank.wood<Math.min(1,(b.max-b.hp)*repairWood(b)))continue
         }else if(!enabled)continue
         if(!safeWork(b))continue
         const priority=b.fire>0?0:b.automatic||b.built&&b.hp<b.max*.5?1:!b.built?2:3
@@ -667,7 +767,7 @@ const FrostTown=(()=>{
       for(const b of s.buildings){
         if(!b.built||b.hp<=0)continue
         const q=b.queue[0],side=b.side,e=faction(side)
-        if(side&&b.automatic&&b.hp<b.max-1&&s.time>=(b.repairAt||0)){
+        if(side&&b.automatic&&b.hp<b.max-1&&!underSiege(b)&&s.time>=(b.repairAt||0)){
           b.repairAt=s.time+4
           if(e.stock.wood>=1&&!s.units.some(v=>v.target===b.id&&v.job==='repair')){
             const list=builders(side,b,1).filter(v=>!v.job||v.job==='gather')
@@ -710,7 +810,7 @@ const FrostTown=(()=>{
         }
       }
     }
-    return {all,has,near,count,room,freightPop,pay,refund,credit,price,locked,footprint,site,locate,building,upgradeCost,upgrade,builders,task,assignGroup,place,queue,cancel,productionRate,resource,work,trade,request,tick}
+    return {all,has,near,count,room,freightPop,pay,refund,credit,price,requirements,locked,footprint,site,locate,building,relocationError,relocate,upgradeCost,upgrade,builders,task,assignGroup,place,queue,cancel,productionRate,resource,work,trade,request,tick,underSiege}
   }
-  return {create,defs,tech,keys,names,cost,canTrain,queueLimit,freight,fort,joinsWall,slots,weapons}
+  return {create,defs,fronts,tech,keys,names,cost,canTrain,queueLimit,freight,fort,barrier,joinsWall,slots,weapons}
 })()

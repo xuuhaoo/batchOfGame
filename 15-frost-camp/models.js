@@ -43,6 +43,9 @@ const FrostModels=(()=>{
   // Fit the longest weapon, vertically raised flag and furthest wheel during
   // a full turn. Width and centre are in model metres, scale in map tiles/m.
   const sizes={
+    villager:[4.55,1.04,.67],sword:[3.82,1.09,.69],spear:[4.24,1.1,.69],
+    banner:[4.05,1.34,.69],healer:[3.43,1.06,.67],archer:[3.4,1.03,.68],
+    crossbow:[3.24,1.04,.68],musketeer:[3.87,1.07,.68],
     scout:[4.55,1.55,.51],explorer:[4.55,1.55,.51],knight:[4.55,1.55,.53],
     lancer:[4.55,1.55,.53],horsebow:[4.55,1.55,.51],
     trader:[6.1,1,.40],ram:[5,.98,.53],onager:[5,.98,.51],cannon:[5,.98,.51],gunner:[5,.98,.54],
@@ -53,7 +56,9 @@ const FrostModels=(()=>{
   // transforms change when another unit of the same kind strikes a pose.
   function rig(T,kit,type,side){
     const d=FrostDefense.units[type],mounted=d.role==='rider',boat=FrostDefense.ship(type)
-    const model=mounted?winterHorse(T,kit,type,side):boat?winterShip(T,kit,type,side):winterWagon(T,kit,type,side)
+    const wagon=d.role==='siege'||type==='gunner'||type==='trader'
+    const build=mounted?winterHorse:boat?winterShip:wagon?winterWagon:winterPerson
+    const model=build(T,kit,type,side)
     const rider=mounted?winterRider(T,kit,type,side):null
     const muzzle=rider?.muzzle||model.muzzle
     if(rider)model.saddle.add(rider.root)
@@ -84,16 +89,18 @@ const FrostModels=(()=>{
     root.traverse(node=>{if(node.isMesh)pieces.push(node)})
     for(const p of pieces)p.removeFromParent()
     const palette=new Float32Array(bones.length*16)
+    function project(joint){
+      const p=joint.matrixWorld.elements,metre=sizes[type][2]
+      return {x:p[12]*metre,y:(.692*p[14]-.72188*p[13])*metre}
+    }
     function pose(a){
       const stride=mounted?a.distance/3.18:boat?a.distance/1.9:a.distance
-      model.pose(stride,a.speed,a.time,a.attack,a.health)
+      model.pose(stride,a.speed,a.time,a.attack,a.health,a)
       if(rider)rider.pose(stride,a.speed,a.time,a.attack,a.health)
       root.rotation.y=-a.yaw
       root.updateMatrixWorld(true)
-      if(muzzle){
-        const p=muzzle.matrixWorld.elements,metre=sizes[type][2]
-        a.muzzle={x:p[12]*metre,y:(.692*p[14]-.72188*p[13])*metre}
-      }
+      if(muzzle)a.muzzle=project(muzzle)
+      if(model.contact&&a.work)a.contact=project(model.contact)
       for(let j=0;j<bones.length;j++)bones[j].matrixWorld.toArray(palette,j*16)
     }
     return {pose,palette,vertices:new Float32Array(vertices),indices:new Uint16Array(indices)}
@@ -104,7 +111,9 @@ const FrostModels=(()=>{
   function simplify(v,ix,grid){
     const cells=new Map(),remap=[],count=[],out=[],faces=[]
     for(let i=0;i<v.length;i+=10){
-      const key=((v[i+9]*512+Math.round(v[i]*grid))*512+Math.round(v[i+1]*grid))*512+Math.round(v[i+2]*grid)
+      // Keep the two sides of thin parts (spear shafts, oars and tool
+      // handles) on opposite sides of the joint's local zero plane.
+      const key=((v[i+9]*512+Math.floor(v[i]*grid))*512+Math.floor(v[i+1]*grid))*512+Math.floor(v[i+2]*grid)
       let index=cells.get(key)
       if(index===undefined){
         index=out.length
@@ -295,11 +304,13 @@ const FrostModels=(()=>{
           // position, aiming and turns at display rate. Stagger tiny idle
           // movements and straight-line gait across the rest of the army.
           const old=last[i]
-          const hz=a.speed>.045?(items.length>32?24:items.length>10?36:60):9
+          const hz=a.speed>.045||a.work||a.load>0?(items.length>32?24:items.length>10?36:60):9
           if(old&&old.id===a.id&&old.type===a.type&&old.side===a.side&&old.u===x&&old.v===y&&
-            !a.attack&&!old.attack&&Math.abs(a.yaw-old.yaw)<.014&&Math.abs(a.speed-old.speed)<.16&&
+            !a.attack&&!old.attack&&a.work===old.work&&a.cargo===old.cargo&&a.farm===old.farm&&
+            Math.abs(a.yaw-old.yaw)<.014&&Math.abs(a.speed-old.speed)<.16&&
             Math.floor(a.time*hz)===Math.floor(old.time*hz)){
             a.muzzle=old.muzzle
+            a.contact=old.contact
             continue
           }
           last[i]=a
