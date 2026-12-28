@@ -2,7 +2,7 @@
 const FrostCamp=(()=>{
   const {clamp}=Art
   const {dist,range,nations,ages,difficulties}=FrostMap
-  const {defs,tech,keys,names,cost,canTrain,freight}=FrostTown
+  const {defs,tech,keys,names,cost,canTrain,queueLimit,freight}=FrostTown
   const {units,soldier,formations,stances,priorities}=FrostDefense
   const {cities,regions,provinces}=FrostRealm
   const titleFor=k=>defs[k]?.name||units[k]?.name||tech[k]?.[0]||k
@@ -18,7 +18,7 @@ const FrostCamp=(()=>{
       ['map','大陆贸易与返城','KeyM'],['build','建造目录','KeyB'],['idle','定位闲置村民','Period'],['idleAll','选择所有闲民','Shift+Period'],
       ['army','选择陆军','KeyA'],['bell','警钟与复工','KeyG'],['box','拖框选兵','KeyZ'],['difficulty','敌军统率','KeyD'],
       ['tech','科技树','KeyT'],['fish','撒网与收网','KeyL'],['speed','切换速度','Backquote'],
-      ['home','回到主城','KeyF'],['navy','舰队','KeyJ'],['roster','兵种图鉴','KeyU']
+      ['home','回到主城','KeyF'],['navy','舰队','KeyJ'],['roster','兵种图鉴','KeyU'],['production','全城生产队列','Shift+KeyU']
     ],
     镜头:[
       ['left','镜头向左','ArrowLeft'],['right','镜头向右','ArrowRight'],['up','镜头向上','ArrowUp'],['down','镜头向下','ArrowDown'],
@@ -77,9 +77,9 @@ const FrostCamp=(()=>{
       selected:[]
     }
     const map=FrostMap.create(spec,s),home=map.home[0],me=s.factions[0],nodes=new Map([...s.nodes,...s.posts].map(a=>[a.id,a]))
-    const ui={mode:'',build:'',preview:[],error:'',drag:null,ping:null,hover:null,tool:'',events:[],tabs:'经济',showGrid:false,bulk:1}
+    const ui={mode:'',build:'',preview:[],wallCells:new Map(),error:'',drag:null,ping:null,hover:null,tool:'',events:[],tabs:'经济',showGrid:false,bulk:1}
     const get=id=>id?(nodes.get(id)||s.buildings.find(b=>b.id===id)||s.units.find(u=>u.id===id)):null
-    const message=(msg,duration=2.4)=>api.toast(msg,duration,api.height<500?77:128)
+    const message=(msg,duration=2.4)=>api.toast(msg,duration,api.width<748?ui.scores?277:217:api.height<500?77:128)
     const sound=name=>api.sfx(name)
     function event(msg,at,hostile=false){
       const log={msg,x:at?.x??home.x,y:at?.y??home.y,time:s.time,hostile}
@@ -121,7 +121,7 @@ const FrostCamp=(()=>{
         }
         for(const [i,t] of ['wood','food','gold','wood','stone','food',null].entries()){
           const u=army.spawn(side,'villager',h)
-          if(t){const n=town.resource(u,t,h);if(n)town.task(u,'gather',n)}
+          if(t){const n=town.resource(u,t,h);if(n)town.task(u,'gather',n,[],!side)}
         }
         const squad=side?['spear','sword','scout']:['scout','spear','sword','explorer']
         for(const [j,type] of squad.entries())army.spawn(side,type,{x:h.x+swing*(j*1.48-2.5),y:h.y-swing*4.5})
@@ -132,10 +132,9 @@ const FrostCamp=(()=>{
         if(!a||map.home.some(v=>dist(a,v)<7)||s.treasures.some(v=>dist(a,v)<4))continue
         s.treasures.push({...a,id:s.next++,reward:i%4,openAt:0})
       }
-      army.reveal();army.prepareAI()
     }
     if(!save)startArmy()
-    else army.reveal()
+    army.reveal();army.prepareAI()
     function govern(){
       // Losing the capital changes the balance of power, never the save slot.
       s.capitalLost=false
@@ -209,9 +208,18 @@ const FrostCamp=(()=>{
       }
     }
     g.selectables=selectables;g.findHome=findHome
+    g.producers=()=>s.buildings.filter(b=>!b.side&&b.hp>0&&b.built&&b.queue.length)
+    g.queueItem=(b,q)=>{
+      const research=q.kind==='tech'
+      const blocked=!research&&q.left===0,duration=q.left/town.productionRate(b,q)
+      return {name:titleFor(q.key),art:research?defs[b.type].art:units[q.key].art,
+        action:research?'研究':units[q.key].role==='naval'||q.key==='boat'?'造船':'训练',blocked,
+        percent:Math.floor((1-q.left/q.time)*100),duration,seconds:Math.ceil(duration)}
+    }
     const view=g.view=FrostView.create(g)
     if(s.capitalLost)govern()
     FrostJourney.attach(s)
+    const tickLength=.067
     let acc=0,frame=0,gone=false,lastButtons=''
     const prefKey='seven.isles.15.controls.1'
     const shortcuts={},arrows={}
@@ -239,7 +247,8 @@ const FrostCamp=(()=>{
       const intro=tab==='常用'?'<section class="gesture-help"><div><b>单指点按</b>选中 · 按住拖动框选</div><div><b>双指点按</b>移动、采集、攻击、集结</div>'+
         '<div><b>双指滑动</b>'+(ui.scrollZoom?'以指针为中心缩放':'水平或垂直平移地图')+'</div><div><b>双指捏合</b>以指针为中心缩放</div></section>'+
         '<p>Mac 触控板的辅助点按选“双指点按”。也可按住 ⌥ 再点目标下令。Shift 追加命令或加选，连按友军选中屏内同类。手机点选后再点目标即可下令。</p>'+
-        row(button('wheel',ui.scrollZoom?'滚动缩放':'滚动平移'),button('sense','灵敏度 ×'+ui.sensitivity),button('color',ui.colors?'强化敌我色':'常规敌我色')):''
+        row(button('wheel',ui.scrollZoom?'滚动缩放':'滚动平移'),button('sense','灵敏度 ×'+ui.sensitivity),button('color',ui.colors?'强化敌我色':'常规敌我色'))+
+        row(button('autoWork','村民自动派工 · '+(s.autoWork===false?'关':'开'),s.autoWork===false?'':'blue')):''
       const tips={建造:'选中村民后启用。点按落址，拖动能连续修墙，按住 Shift 可以接着建。',生产:'选中生产建筑后启用，顺序同招募列表。按住 Shift 一次招募 5 名。',定位:'轮流定位已建成的同类建筑。',编队:'同一队号连按两次居中。触控板可点顶栏队号，未编队时会存入当前选择。'}
       const keys=bindingTabs[tab].map(([id,name,def])=>{
         const current=shortcuts[id]
@@ -252,6 +261,7 @@ const FrostCamp=(()=>{
         row(button('resetAll','恢复全部默认键'),button('help','操作手册'),button('done','完成','primary'))
       options('设置 · 触控与快捷键',body,(id,el,sheet)=>{
         if(id.startsWith('tab-'))return settings(id.slice(4))
+        if(id==='autoWork'){invoke(id);return settings(tab,s.autoWork?'闲民会主动抢修、施工和采集。':'暂停新派工，保留已下达的命令。')}
         if(id==='done')return dismiss()
         if(id==='help')return manual()
         if(id==='resetAll'){
@@ -365,10 +375,10 @@ const FrostCamp=(()=>{
       if(ui.ping&&(ui.ping.ttl-=dt)<=0)ui.ping=null
       if(!s.started)return
       acc+=dt*(s.realm?.42:1)
-      while(acc>=.067){
-        const delta=.067
-        acc-=delta;s.time+=delta
-        town.tick(delta);fishing.tick(delta);army.tick(delta);realm.tick(delta)
+      while(acc>=tickLength){
+        acc-=tickLength;s.time+=tickLength
+        town.tick(tickLength);fishing.tick(tickLength);army.tick(tickLength);realm.tick(tickLength)
+        view.track?.()
         if(++frame%4===0||s.capitalLost){
           const lost=s.capitalLost
           govern()
@@ -398,7 +408,7 @@ const FrostCamp=(()=>{
     }
     function dismiss(){document.getElementById('sheet').close()}
     function neutral(){
-      ui.mode='';ui.build='';ui.preview=[];ui.drag=null;ui.error='';ui.hover=null
+      ui.mode='';ui.build='';ui.preview=[];ui.wallCells.clear();ui.drag=null;ui.error='';ui.hover=null
     }
     function select(items,focus=false){
       neutral()
@@ -425,8 +435,9 @@ const FrostCamp=(()=>{
     function idle(){
       const list=friendly('villager').filter(u=>!u.alert&&!u.inside)
       const waiting=list.filter(u=>!u.job)
+      const available=waiting.length?waiting:list.filter(u=>u.job==='gather'&&!u.commands?.length)
       if(!waiting.length&&list.length)message('所有村民都在工作，点资源即可改派')
-      cycleFocus(waiting.length?waiting:list,'没有可用村民')
+      cycleFocus(available.length?available:list,'没有可用村民')
     }
     function soldiers(){
       const list=army.military(0)
@@ -443,7 +454,7 @@ const FrostCamp=(()=>{
       let text=''
       if(tab==='地标')text=me.age===4?'已进入帝国时代。大圣堂可为全城提供庇护。':'选择一处新地标，完工后晋入'+ages[me.age]+'。'+
         (me.age===2?'需要一座市场、两项科技，再选建铁匠铺或靶场。':me.age===3?'需要学院、五项科技和一份生效的盟约。援建邻邦并积累 50 信任，签约后等首批货物到达。':'商会议厅促进贸易，边防署提高城防。')
-      if(tab==='城防')text='拖动连筑城墙，点已建好的墙可升级或改为门。烽火台能扩大附近塔楼射程。'
+      if(tab==='城防')text='从空地、己方城墙、城门或防御塔拖出一段新墙。已有墙段不重复计费。点已建好的墙可升级或改为门。'
       const body='<div class="tabs">'+groups.map(k=>button('tab-'+k,k,k===tab?'primary':'')).join('')+'</div>'+
         '<p class="purse">'+keys.map((k,i)=>names[i]+' '+Math.floor(me.stock[k])).join('　')+'</p>'+
         (text?'<p>'+text+'</p>':'')+(tab==='地标'&&me.age>=2&&me.age<4?row(button('research','科技 '+Object.keys(me.tech).length+' 项'),button('diplomacy','大陆 · '+realm.allies().length+' 盟城')):'')+tiles(records.map(d=>{
@@ -484,11 +495,28 @@ const FrostCamp=(()=>{
       if(!type)return
       const p=town.footprint(type,a.x,a.y),q=town.footprint(type,b.x,b.y)
       const n=type==='wall'?Math.max(Math.abs(q.x-p.x),Math.abs(q.y-p.y)):0
-      const points=[p]
-      for(let j=1;j<=n;j++)points.push(town.footprint(type,p.x+(q.x-p.x)*j/n,p.y+(q.y-p.y)*j/n))
-      ui.error=points.map(v=>town.site(v,0,points)).find(Boolean)||''
+      const points=ui.preview=[]
+      ui.wallCells.clear()
+      // Rasterize the full segment from its snapped endpoints, independent
+      // of pointer sample rate. Reverse drags visit exactly the same cells.
+      for(let j=0;j<=n;j++){
+        const v=j?town.footprint(type,(p.x*(n-j)+q.x*j)/n,(p.y*(n-j)+q.y*j)/n):p
+        if(type==='wall'){
+          v.side=0;v.lv=1
+          if(map.inside(v.x,v.y)){
+            const key=map.index(v.x,v.y)
+            if(FrostTown.joinsWall(map.blocks[key],0))continue
+            ui.wallCells.set(key,v)
+          }
+        }
+        points.push(v)
+      }
+      ui.error=points.length?'':'从这里向外拖动可接着修墙'
+      for(const v of points){
+        v.error=town.site(v,0,points)
+        ui.error||=v.error
+      }
       if(!town.pay(0,town.price(type,0).map(v=>v*points.length),false))ui.error='资源不足'
-      ui.preview=points
     }
     function beginBuild(type){
       neutral()
@@ -505,7 +533,7 @@ const FrostCamp=(()=>{
       const targets=town.place(0,ui.preview,team,append)
       if(!targets.length)return
       start()
-      if(append){ui.preview=[];ui.error='';ui.build=type}
+      if(append){ui.preview=[];ui.wallCells.clear();ui.error='';ui.build=type}
       else select([targets[0]])
       ping(targets[0]);FrostJourney.flush()
     }
@@ -514,10 +542,50 @@ const FrostCamp=(()=>{
       start();sound('tap');actions()
       return true
     }
+    function queueRows(b,prefix=''){
+      if(!b.queue.length)return '<p>队列空闲，可预订 '+queueLimit+' 项。集结点可以设在资源旁。</p>'
+      const jobs=b.queue.map(q=>g.queueItem(b,q))
+      const now=jobs[0]
+      let elapsed=0
+      const items=jobs.map((job,i)=>{
+        elapsed+=job.duration
+        const status=i?now.blocked?'排队中':'约 '+Math.ceil(elapsed)+' 秒后完成':job.blocked?'人口不足，请补民居或腾出人口':job.action+'中 · 剩 '+job.seconds+' 秒'
+        return '<li'+(job.blocked?' class="blocked"':'')+'>'+portrait(job.art)+'<span><b>'+(i+1)+'　'+job.name+'</b><small>'+status+'</small></span>'+
+          button('cancel-'+prefix+i,'撤回')+'</li>'
+      }).join('')
+      return '<div class="queueSummary"><b>生产队列　'+jobs.length+' / '+queueLimit+'</b><span>'+
+        (now.blocked?'等待人口':now.percent+'%　共约 '+Math.ceil(elapsed)+' 秒')+'</span></div>'+
+        '<progress class="workProgress" aria-label="'+now.name+'进度" max="100" value="'+now.percent+'"></progress>'+
+        '<ol class="productionList">'+items+'</ol>'
+    }
+    function production(){
+      const list=g.producers(),selected=list.find(b=>b.id===s.selected[0])
+      if(selected)list.sort((a,b)=>Number(b===selected)-Number(a===selected))
+      const count=list.reduce((n,b)=>n+b.queue.length,0)
+      const body=list.map(b=>'<section class="productionSite"><h3>'+defs[b.type].name+'　'+
+        (b===selected?'已选中':'')+button('locate-'+b.id,'定位')+'</h3>'+queueRows(b,b.id+'-')+'</section>').join('')
+      const sheet=options('全城生产 · '+count+' 项',count?
+        '<p>已暂停。各建筑独立生产，倒计时含加速。撤回可全额返还物资。</p>'+body:
+        '<p>暂无生产任务。点兵营、马厩等建筑招募部队，或派人研究科技。</p>'+row(button('roster','军团兵种'),button('tech','科技树')),(id,el,sheet)=>{
+        if(id==='roster')return roster()
+        if(id==='tech')return research()
+        const [action,num,index]=id.split('-'),b=list.find(b=>b.id===+num)
+        if(!b)return
+        if(action==='locate'){
+          dismiss()
+          if(s.realm)worldMode(false)
+          select([b],true)
+        }else if(action==='cancel'){
+          const y=sheet.scrollTop
+          town.cancel(b,+index);FrostJourney.flush()
+          production().scrollTop=y
+        }
+      })
+      return sheet
+    }
     function recruitment(b,bulk=ui.bulk){
       const list=canTrain[b.type]||[]
       const cap=town.count(0)
-      const queues=b.queue.map((q,i)=>button('cancel-'+i,(q.kind==='tech'?tech[q.key][0]:units[q.key].name)+' '+Math.ceil(q.left)+'秒 ×')).join('')
       const items=list.map(k=>{
         const d=units[k],lock=d.age>me.age?'需'+ages[d.age-1]:''
         return tile(k,d.name+(bulk===1?'':' ×'+bulk),d.art,cost(d.price.map(n=>n*bulk))+' · '+d.time+'秒',
@@ -526,10 +594,10 @@ const FrostCamp=(()=>{
       options(defs[b.type].name+' · 招募',
         '<p class="purse">人口 '+cap.used+' + '+cap.queued+' / '+cap.cap+'　食 '+Math.floor(me.stock.food)+'　木 '+Math.floor(me.stock.wood)+'　金 '+Math.floor(me.stock.gold)+'</p>'+
         '<div class="tabs">'+[1,3,5].map(k=>button('bulk-'+k,'× '+k,k===bulk?'primary':'')).join('')+button('rally','集结点')+'</div>'+
-        tiles(items)+(queues?'<p>生产队列 · 点按撤回并退还费用</p><div class="tabs flow">'+queues+'</div>':'<p>队列可预订八项。集结点可以设在资源旁。</p>'),
+        (b.queue.length?'<p>已暂停，撤回可全额返还物资。</p>':'')+queueRows(b)+tiles(items),
         (id,el,sheet)=>{
           if(id.startsWith('bulk-')){ui.bulk=+id.split('-')[1];return recruitment(b,ui.bulk)}
-          if(id.startsWith('cancel-')){town.cancel(b,+id.split('-')[1]);return recruitment(b,bulk)}
+          if(id.startsWith('cancel-')){town.cancel(b,+id.split('-')[1]);FrostJourney.flush();return recruitment(b,bulk)}
           if(id==='rally'){dismiss();select([b]);ui.mode='rally';actions();return}
           if(train(b,id,bulk)){done(units[id].name+' ×'+bulk+' 加入队列');return}
           el.classList.add('issue')
@@ -609,7 +677,7 @@ const FrostCamp=(()=>{
         b.type==='gate'&&button('open',['自动通行','常开','封锁'][b.open?1:b.locked?2:0]+' · 切换'),
         FrostTown.weapons[b.type]&&button('aim','优先 · '+priorities[b.priority]),
         staff>0&&button('garrison','驻防 '+inside.length+'/'+staff),
-        button('auto',b.automatic?'关闭自动修理':'自动修理'),
+        button('auto','自动修理 · '+(b.automatic==null?'随全城':b.automatic?'开':'关')),
         inside.length&&button('release','解除驻防'),
         b.hp<b.max&&button('repair','就近抢修'),
         button('tech','科技树'),!b.main&&button('salvage','拆除','danger')
@@ -625,7 +693,10 @@ const FrostCamp=(()=>{
         if(id==='fish'){dismiss();return net()}
         if(id==='focus'){view.focus(b);done();return}
         if(id==='aim'){b.priority=(b.priority+1)%4;return improvements(b)}
-        if(id==='auto'){b.automatic=!b.automatic;return improvements(b)}
+        if(id==='auto'){
+          b.automatic=b.automatic==null?true:b.automatic?false:null
+          return improvements(b)
+        }
         if(id==='open'){
           if(b.open){b.open=false;b.locked=true}
           else if(b.locked)b.locked=false
@@ -666,11 +737,11 @@ const FrostCamp=(()=>{
         done()
       })
     }
-    function repair(b,team=[]){
+    function repair(b,team=[],append=false){
       if(!team.length)team=town.builders(0,b,3)
-      if(!team.length)return message('请先招募村民或解除避难')
-      town.assignGroup(team,[b],b.built?'repair':'build')
-      start();ping(b);message(team.length+' 名村民前往'+(b.built?'抢修':'施工'))
+      if(!team.length)return message('没有可调派的闲民，可选中村民后指定工地')
+      town.assignGroup(team,[b],b.built?'repair':'build',append)
+      start();ping(b);message(team.length+' 名村民'+(append?'排队':'前往')+(b.built?'抢修':'施工'))
     }
     function worldMode(on,id=s.city){
       select([]);s.realm=on
@@ -773,7 +844,7 @@ const FrostCamp=(()=>{
       const info=group[0]?tile('done',units[group[0].type].name+' 等 '+group.length+' 人',units[group[0].type].art,'共 '+Math.ceil(group.reduce((n,u)=>n+u.hp,0))+' 生命',units[group[0].type].detail):''
       const body=info+'<h3>阵形</h3><div class="tabs">'+formations.map((x,i)=>button('formation'+i,x,s.formation===i?'primary':'')).join('')+'</div>'+
         '<h3>交战规则</h3><div class="tabs">'+stances.map((x,i)=>button('stance'+i,x,group[0]?.stance===i?'primary':'')).join('')+'</div>'+
-        '<p>警戒守卫附近区域，进攻会主动追敌，坚守只在射程内反击。直接点敌人可强制集火。</p>'+
+        '<p>指定攻击优先，自动驰援不会改变目标。移动到位后守住阵位 10 秒，手动停止后 10 秒内不自动开火。警戒和进攻的待命部队会驰援附近受袭的城镇，战后归位。坚守只在射程内反击，停火不自动攻击。</p>'+
         row(button('attackMove','边打边走','primary'),button('move','只移动'),button('patrol','往返巡逻'),button('guard','护卫'),button('shelter','进驻'),button('stop','停止'),button('chain',ui.chain?'关闭连续下令':'连续下令',ui.chain?'primary':''),button('remove','遣散部队'))+
         '<h3>常备编队</h3>'+s.groups.map((ids,i)=>row(button('set'+i,'编入 '+(i+1)+' 队'),button('recall'+i,'调出 · '+ids.filter(k=>get(k)).length+' 人'))).join('')
       options('军令',body,(id,el)=>{
@@ -782,7 +853,7 @@ const FrostCamp=(()=>{
         if(id==='chain'){ui.chain=!ui.chain;return orders()}
         if(id==='remove')return removeSelection()
         if(id.startsWith('formation')){s.formation=n;return orders()}
-        if(id.startsWith('stance')){group.forEach(u=>{u.stance=n;u.focus=0;u.home={x:u.x,y:u.y}});return orders()}
+        if(id.startsWith('stance')){group.forEach(u=>{u.stance=n;u.focus=0;u.response=null;u.home={x:u.x,y:u.y}});return orders()}
         if(id.startsWith('set')){s.groups[n]=group.map(u=>u.id);return orders()}
         if(id.startsWith('recall')){
           const list=s.groups[n].map(get).filter(u=>u&&!u.inside)
@@ -806,6 +877,8 @@ const FrostCamp=(()=>{
     function manual(){
       const help=[
         ['开局与镜头','点城镇中心训练村民。选择村民后点林木、矿床、果丛或鱼群。没有选人时会就近派工。拖动空地移动镜头，双指缩放，点小地图跳转。'],
+        ['训练与生产','选中兵营、马厩或船坞，在下栏查看生产进度与先后顺序。点左上队列可查看全城生产、定位建筑或撤回订单。每座建筑独立生产，最多排 '+queueLimit+' 项。'],
+        ['村民派工','闲民会主动抢修、施工和采集。派去修建的村民完工后继续原来的工作，带货的会先交货。手动下令优先，停工后可点复工。设置或更多里可以关闭全城自动派工。'],
         ['扩张与升代','民居增加人口，营地缩短搬运路程。点建造选蓝图，再选空地。地标建成后晋升时代。王国时代需要市场和两项科技，另需铁匠铺或靶场。帝国时代需要学院、五项科技和盟约供货。'],
         ['城防与军团','选城墙后拖动连续规划，完工后可整段加固或开门。敌人绕不过时会拆墙。预警时点警钟驻防，再点一次复工。通过军令分队、巡逻、护卫和变换阵型。'],
         ['克制关系','长矛守骑兵，骑兵切弓手，弓手克步兵，剑士拆冲车。炮楼有近射盲区，外层城墙与绊马桩能挡住突进。医师负责续战。'],
@@ -818,12 +891,20 @@ const FrostCamp=(()=>{
     }
     function difficulty(){
       const a=s.ai
-      const alert=a.plan?a.plan.label+' · 约 '+a.plan.strength+' 人'+(a.plan.siege?' · 携带攻城器':''):a.next<0?'无定时进攻':'尚未发现出兵路线'
-      const body='<p>'+alert+(a.next>=0?'　距出兵 '+clock(a.next-s.time):'')+'</p>'+tiles(difficulties.map((d,i)=>
-        tile(i,(s.difficulty===i?'◆ ':'')+d.name,null,'兵力 ×'+d.size+' · 预警 '+d.warning+'秒',d.detail)).join(''))+
+      const opening=a.opening&&a.truce>s.time
+      const alert=a.plan?a.plan.label+' · 约 '+a.plan.strength+' 人'+(a.plan.siege?' · 携带攻城器':''):opening?'开局保护中':a.next<0?'无定时进攻':'尚未发现出兵路线'
+      const body='<p>'+alert+(a.next>=0?'　距出兵 '+clock(Math.ceil(a.next-s.time)):'')+'</p>'+
+        (opening?'<p>南岸与航道受保护，可以安心建设、捕鱼。越河进入北岸仍会遇到守军。提前接敌会解除保护。</p>':'')+
+        tiles(difficulties.map((d,i)=>
+          tile(i,(s.difficulty===i?'◆ ':'')+d.name,null,(opening?'开局保护 '+Math.round(spec.first*d.first/60)+' 分钟':'兵力 ×'+d.size)+' · 预警 '+d.warning+' 秒',d.detail)).join(''))+
         '<p>切换后直接生效。已出发的部队不会消失。烽火台可再延长 8 秒预警。</p>'+
-        row(button('challenge','提前接敌 · 3 秒','danger'),button('peace','交涉停战 · 80 金'))
+        row(opening?button('extend','免费延长保护 5 分钟','primary'):button('peace','交涉停战 · 80 金'),button('challenge','提前接敌 · 3 秒','danger'))
       options('敌军统率 · '+difficulties[s.difficulty].name,body,id=>{
+        if(id==='extend'&&opening){
+          a.extra=(a.extra||0)+300
+          army.truce(a.next-s.time+300)
+          return done('保护期已延至 '+clock(Math.ceil(a.next-s.time)))
+        }
         if(id==='peace'){
           if(s.time<s.refuge){elMessage('使者休整 '+Math.ceil(s.refuge-s.time)+' 秒');return}
           if(!town.pay(0,[0,0,80])){elMessage('需 80 金才能议和');return}
@@ -853,7 +934,7 @@ const FrostCamp=(()=>{
     function menu(){
       options('王城议事厅',row(...[
         ['settings','设置与快捷键'],['restore','读取快存'],['report','王城纪事'],['difficulty','敌军难度'],['nation','阵营'],['save','快速存档'],['tech','科技树'],['freight','后援'],['roster','军团兵种'],['navy','舰队'],
-        ['bell',s.alarm?'解除警钟':'敲响警钟'],['groups','军令编队'],['fish',s.net.active?'收网':'捕鱼'],['map','大陆贸易'],['help','操作手册'],['speed','速度 ×'+api.speed]
+        ['production','生产队列'],['autoWork','自动派工 · '+(s.autoWork===false?'关':'开')],['bell',s.alarm?'解除警钟':'敲响警钟'],['groups','军令编队'],['fish',s.net.active?'收网':'捕鱼'],['map','大陆贸易'],['help','操作手册'],['speed','速度 ×'+api.speed]
       ].map(([k,n])=>button(k,n)))+'<p>主城 '+Math.ceil(findHome(0)?.hp||0)+' 耐久　人口上限 150<br>'+
       (FrostJourney.available()?'每 6 秒自动保存，关闭页面也会保存。':'当前浏览器不允许保存或已有另一页接管此进度。')+'</p>',id=>{
         dismiss();invoke(id)
@@ -900,7 +981,7 @@ const FrostCamp=(()=>{
         case 'embark':{
           const n=fishing.embark(b)
           if(n){start();message(n+' 人前往登船');actions()}
-          else message('需要同岸岸边部队或可用舱位')
+          else message('需要同岸待命部队和空舱，也可选兵后指定运兵船')
           break
         }
         case 'disembark':mode('disembark');message('在河对岸选择登陆位置');break
@@ -908,6 +989,16 @@ const FrostCamp=(()=>{
         case 'landmark':buildMenu('地标');break
         case 'tech':research();break
         case 'train':if(b?.size)recruitment(b);break
+        case 'production':production();break
+        case 'autoWork':
+          s.autoWork=s.autoWork===false
+          actions();FrostJourney.flush()
+          message(s.autoWork?'闲民自动派工已开启':'暂停自动派工，保留当前任务')
+          break
+        case 'resumeWork':
+          for(const u of team)if(u.type==='villager'&&u.workPaused){u.workPaused=false;u.workAfter=0}
+          start();actions();FrostJourney.flush()
+          break
         case 'work':if(b?.size)repair(b);break
         case 'improve':if(b?.size)improvements(b);break
         case 'salvage':if(b?.size)dismantle(b);break
@@ -994,7 +1085,10 @@ const FrostCamp=(()=>{
         else if(b.owner!==undefined){add('army','全军',true);add('focus','定位');add('report','纪事')}
         else if(b.type==='villager'&&list.every(v=>v.type==='villager')){
           add('build','建造',true,'B');add('site-house','民居',false,'Q','p2');add('site-wall','城墙',false,'N');add('site-tower','箭楼',false,'C','t4')
-          add('idle','闲民',false,'.');add('stop','停工');add('landmark','升代')
+          add('idle','闲民',false,'.')
+          if(s.autoWork!==false&&list.every(v=>v.workPaused))add('resumeWork','复工',true)
+          else add('stop','停工')
+          add('landmark','升代')
         }else if(b.type==='transport'&&list.length===1){
           add('embark','登船',true);add('disembark','登陆');add('move','航行');add('navy','舰队')
         }else if(b.type==='boat'||b.type==='trader'){add('focus','定位');add('map','大陆');add('build','建造')}
@@ -1064,7 +1158,7 @@ const FrostCamp=(()=>{
       if(list.length){
         if(h?.side===1&&!ui.mode){army.order(list,h,'attack',s.formation,append);start();ping(h,true);return}
         if(h?.kind&&!ui.mode&&(!h.type||h.type==='farm')&&(workers.length||list.some(u=>u.boat)))return gather(h,list,append)
-        if(h?.size&&!h.side&&workers.length&&!ui.mode&&(!h.built||h.hp<h.max-1))return repair(h,workers)
+        if(h?.size&&!h.side&&workers.length&&!ui.mode&&(!h.built||h.hp<h.max-1))return repair(h,workers,append)
         if(ui.mode||force||!h||h.owner!==undefined){
           const type=ui.mode||'move'
           army.order(list,type==='guard'?h:p,type,s.formation,append)
@@ -1172,7 +1266,9 @@ const FrostCamp=(()=>{
     function hover(x,y){
       if(pinching||!view.inField({x,y},0)||view.hit(x,y)){ui.hover=null;return}
       ui.hover={x,y}
-      if(ui.build)preview(view.world(x,y))
+      // Keep a released touch/pen plan (or a rejected drag) intact while
+      // the pointer travels to Confirm. The next press starts a fresh line.
+      if(ui.build&&!(ui.build==='wall'&&ui.preview.length>1))preview(view.world(x,y))
     }
     function shortcut(e,sheet){
       if(e.metaKey||e.isComposing)return false
@@ -1237,13 +1333,14 @@ const FrostCamp=(()=>{
       if(id==='clock'||id==='colors'||id==='scores'||id==='expanded'){
         const key=id==='clock'?'hideClock':id
         ui[key]=!ui[key];savePrefs()
+        if(id==='scores')api.toast('')
         return true
       }
       if(id==='focus'){if(s.realm)view.focus(cities[s.city]);else if(b)view.focus(b);return true}
       if(id==='attackMove'&&s.net.active){net();return true}
       if(id==='attackMove'&&ui.build){place(ui.chain);return true}
       if(id==='attackMove'&&!selectedTroops().length){if(!s.started)invoke('start');else message('先选部队，再指定推进方向');return true}
-      if(s.realm&&!['map','zoomIn','zoomOut','speed','menu','difficulty','report','save','restore','help'].includes(id))worldMode(false)
+      if(s.realm&&!['map','zoomIn','zoomOut','speed','menu','difficulty','report','production','save','restore','help'].includes(id))worldMode(false)
       const i=Number(id.slice(-1))
       if(id.startsWith('group-'))recall(i)
       else if(id.startsWith('bind-'))bindGroup(i)
@@ -1258,7 +1355,7 @@ const FrostCamp=(()=>{
         case 'remove':removeSelection();break
         case 'center':cycleFocus(town.all(0,'center'),'主城正在重建');break
         case 'idleAll':cycleFocus(friendly('villager').filter(u=>!u.alert&&!u.inside&&!u.job),'没有闲置村民',true);break
-        case 'inactive':case 'soldier':cycleFocus(army.military(0).filter(u=>!u.job&&!u.focus),'没有闲置士兵',id==='inactive');break
+        case 'inactive':case 'soldier':cycleFocus(army.military(0).filter(u=>!u.job&&!u.focus&&!u.response),'没有闲置士兵',id==='inactive');break
         case 'army':invoke(b?.type==='center'&&!b.side&&me.age<4?'landmark':'army');break
         case 'military':soldiers();break
         case 'halt':invoke('stop');break
@@ -1269,7 +1366,7 @@ const FrostCamp=(()=>{
         case 'automatic':{
           const sites=list.filter(v=>v.built&&v.side===0)
           if(!sites.length){message('先选择友方建筑');break}
-          const on=!sites[0].automatic
+          const on=!(sites[0].automatic??(s.autoWork!==false))
           for(const v of sites)v.automatic=on
           message(on?'已开启自动修理':'已关闭自动修理')
           break
@@ -1366,10 +1463,10 @@ const FrostCamp=(()=>{
       }
       sheet.querySelector('.rows')?.after(buttons)
     }
-    return {step,actions,shortcut,down,move,up,hover,gesture,cancel,destroy,pauseOptions,flush:FrostJourney.flush,
+    return {prepare:view.prepare,step,actions,shortcut,down,move,up,hover,gesture,cancel,destroy,pauseOptions,flush:FrostJourney.flush,
       resize(){cancel();view.resize();lastButtons='';actions();api.draw()},
       active:()=>s.started,
-      draw(c,now){if(!gone)view.draw(c,now)},
+      draw(c,now){if(!gone)view.draw(c,now,acc/tickLength,acc)},
       inspect:()=>g}
   }
   return {create,viewport,titleFor,statName,clock}

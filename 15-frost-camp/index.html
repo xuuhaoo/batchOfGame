@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#1a2529">
 <title>帝国之冬 · 冬季即时战略</title>
 <style>
+#stage[inert]{visibility:hidden}
 #startup:not([hidden]){position:fixed;inset:0;z-index:9;display:grid;justify-items:center;align-content:center;gap:14px;text-align:center;color:#fffaf1;background:radial-gradient(ellipse at 50% 38%,#ffffff13,transparent 64%),var(--ink);padding:24px}
 #startup strong{font-size:clamp(30px,9vw,48px);letter-spacing:.1em;text-indent:.1em}
 #startup p{font-size:15px;font-weight:500;max-width:22em;line-height:1.75;margin:0 0 14px}
@@ -16,17 +17,17 @@
 </style>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%231a2529'/%3E%3Cpath d='M24 16L49 32 24 48Z' fill='%23c29c56'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="./style.css?v=46a712a9">
-<link rel="stylesheet" href="./winter.css?v=eb441976">
-<script defer src="./arcade.js?v=a273b904"></script>
+<link rel="stylesheet" href="./winter.css?v=56506827">
+<script defer src="./arcade.js?v=4a857b50"></script>
 <script defer src="./powder.js?v=66421910"></script>
-<script defer src="./mini3d.js?v=c87900c1"></script>
+<script defer src="./mini3d.js?v=463d197e"></script>
 <script defer src="./camp.js?v=9d070ebe"></script>
-<script defer src="./defense.js?v=e957fe27"></script>
-<script defer src="./fishing.js?v=7d03786"></script>
-<script defer src="./town.js?v=9931e271"></script>
-<script defer src="./realm.js?v=e332f720"></script>
-<script defer src="./levels.js?v=b067ee5"></script>
-<script defer src="./game.js?v=e4c28484"></script>
+<script defer src="./defense.js?v=8593ed5"></script>
+<script defer src="./fishing.js?v=26618b29"></script>
+<script defer src="./town.js?v=a023c0c5"></script>
+<script defer src="./realm.js?v=11a00dc5"></script>
+<script defer src="./levels.js?v=e6702ecb"></script>
+<script defer src="./game.js?v=3a7236aa"></script>
 </head>
 <body style="--theme:#c29c56;--ink:#1a2529" data-id="15" data-save-version="4">
 <main id="stage">
@@ -35,10 +36,16 @@
 <template id="art-army"><img decoding="async" alt="" src="./assets/army.webp?v=5e3524f5"></template>
 <template id="art-town"><img decoding="async" alt="" src="./assets/town.webp?v=3a5fca86"></template>
 <template id="art-realm"><img decoding="async" alt="" src="./assets/realm.webp?v=d01b9c2"></template>
-<template id="art-cavalry"><img decoding="async" alt="" src="./assets/cavalry.webp?v=5a2c664e"></template>
+<template id="art-cavalry"><img decoding="async" alt="" src="./assets/cavalry.webp?v=583dcf30"></template>
 <template id="art-fleet"><img decoding="async" alt="" src="./assets/fleet.webp?v=f37b9ea9"></template>
 <template id="art-wreck"><img decoding="async" alt="" src="./assets/wreck.webp?v=1f8b5f16"></template>
-<template id="art-ranged"><img decoding="async" alt="" src="./assets/ranged.webp?v=e1ab9622"></template>
+<template id="art-ranged"><img decoding="async" alt="" src="./assets/ranged.webp?v=c483199f"></template>
+<template id="art-stride"><img decoding="async" alt="" src="./assets/stride.webp?v=baf35de2"></template>
+<template id="art-labor"><img decoding="async" alt="" src="./assets/labor.webp?v=2407870f"></template>
+<template id="art-infantry"><img decoding="async" alt="" src="./assets/infantry.webp?v=c0cc1b5a"></template>
+<template id="art-advance"><img decoding="async" alt="" src="./assets/advance.webp?v=9051e491"></template>
+<template id="art-support"><img decoding="async" alt="" src="./assets/support.webp?v=938fc5ca"></template>
+<template id="art-standards"><img decoding="async" alt="" src="./assets/standards.webp?v=6a2f4b94"></template>
 <h1 class="sr">帝国之冬</h1>
 <canvas id="scene" aria-hidden="true"></canvas>
 <canvas id="board" aria-label="冬季即时战略操作区" tabindex="0" aria-describedby="instructions">请使用支持 Canvas 的浏览器。</canvas>
@@ -51,8 +58,8 @@
 </main>
 <dialog aria-labelledby="sheet-title" id="sheet"></dialog>
 <aside id="startup" hidden>
-  <strong>帝国之冬</strong><p>派村民伐木采金，筑起城防，统率军队渡过冬河。</p>
-  <progress aria-label="启动文件" value="0"></progress>
+  <strong>帝国之冬</strong><p>沿河建城，开辟商路，抵御来敌。</p>
+  <progress aria-label="游戏加载进度" max="100" value="0"></progress>
   <span role="status">正在准备游戏</span>
   <button type="button" hidden>重新加载</button>
 </aside>
@@ -62,27 +69,56 @@
  const bar=panel.querySelector('progress'),status=panel.querySelector('span'),retry=panel.querySelector('button')
  panel.hidden=false
  stage.inert=true
+ stage.setAttribute('aria-busy','true')
  const scripts=Array.from(document.scripts).filter(s=>s.defer)
- bar.max=scripts.length
+ let loaded=0
  retry.onclick=()=>location.reload()
- const slow=setTimeout(()=>{retry.hidden=false},12000)
+ let slow=setTimeout(()=>{retry.hidden=false},12000)
  function fail(){
+   clearTimeout(slow)
    bar.hidden=true
    status.textContent='游戏启动失败，请检查网络后重试'
    retry.hidden=false
  }
+ function progress(label,value){
+   bar.value=Math.max(bar.value,Math.floor(value))
+   status.textContent=label+'　'+bar.value+'%'
+ }
  for(const script of scripts){
    script.onerror=fail
-   script.onload=()=>{if(!bar.hidden)status.textContent='已加载启动文件 '+(++bar.value)+' / '+bar.max}
+   script.onload=()=>{if(!bar.hidden)progress('正在启动',++loaded/scripts.length*25)}
  }
  addEventListener('error',fail)
+ async function prepare(){
+   retry.hidden=true
+   retry.onclick=()=>location.reload()
+   if(panel.prepare){
+     slow=setTimeout(()=>{retry.hidden=false},15000)
+     const report=(done,total)=>progress('正在载入场景',25+72*done/Math.max(1,total))
+     report(0,1)
+     let ready=false
+     try{ready=await panel.prepare(report)}catch(error){console.error(error)}
+     clearTimeout(slow)
+     if(!ready){
+       status.textContent='场景未能载入，请检查网络后重试'
+       retry.textContent='重试'
+       retry.onclick=prepare
+       retry.hidden=false
+       return
+     }
+     retry.hidden=true
+     progress('场景已就绪',100)
+   }
+   stage.inert=false
+   stage.removeAttribute('aria-busy')
+   panel.remove()
+ }
  document.addEventListener('DOMContentLoaded',()=>{
    clearTimeout(slow)
    removeEventListener('error',fail)
    const missingStyle=Array.from(document.querySelectorAll('link[rel=stylesheet]')).some(link=>!link.sheet)
    if(bar.hidden||!document.getElementById('round').textContent||missingStyle)return fail()
-   stage.inert=false
-   panel.remove()
+   prepare()
  })
 })()
 </script>

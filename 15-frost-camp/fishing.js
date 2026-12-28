@@ -41,12 +41,13 @@ const FrostFishing=(()=>{
       const at=landing(v.x,v.side,v.y<map.river(v.x))
       if(!at||cap<1)return 0
       const candidates=(list?.length?list:s.units).filter(u=>FrostDefense.soldier(u)&&!u.boat&&!u.inside&&u.job!=='board'&&
-        u.side===v.side&&u.hp>0&&FrostDefense.units[u.type].role!=='siege'&&
+        u.side===v.side&&u.hp>0&&FrostDefense.units[u.type].role!=='siege'&&(list?.length||v.side||g.army.available(u))&&
         Math.sign(u.y-map.river(u.x))===Math.sign(at.y-map.river(at.x)))
         .sort((a,b)=>FrostMap.dist(a,at)-FrostMap.dist(b,at)).slice(0,cap)
       if(!candidates.length)return 0
       town.task(v,'move');v.goal=at
       for(const u of candidates){
+        if(list?.length){u.commands=[];u.response=null}
         town.task(u,'board',v);u.goal=at
       }
       return candidates.length

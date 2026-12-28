@@ -129,8 +129,8 @@ const FrostRealm=(()=>{
         if(c.trust<50||c.level<1)warn('需要 50 信任和至少一级工程')
       }else if(mode==='patrol'){
         o.title='派驻卫队';o.send=[22,0,0,0]
-        o.guard=army.military(0).filter(u=>!u.wave&&!u.alert&&unitsFit(u)).sort((a,b)=>a.hp/a.max-b.hp/b.max).slice(-2)
-        if(o.guard.length<2)warn('需两位在场步兵或骑兵')
+        o.guard=army.military(0).filter(u=>!u.wave&&army.available(u)&&unitsFit(u)).sort((a,b)=>a.hp/a.max-b.hp/b.max).slice(-2)
+        if(o.guard.length<2)warn('需两位待命的步兵或骑兵')
         if(c.guard>w.time+25)warn('驻军仍在巡逻')
       }else if(mode==='relief'){
         o.title='雇佣护卫';o.send=[0,0,42,0]

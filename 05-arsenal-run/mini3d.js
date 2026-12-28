@@ -564,7 +564,7 @@ const Causeway = (() => {
     const ocean=plane(scene,seaTile,0,-5.85,-20,62,93)
     const animateSea=seaEffect(ocean.material)
     const tile=asphalt()
-    let softwareStage=null,recovery=null,offset=0
+    let softwareStage=null,recovery=null,offset=0,body,rack,stream
     function fallback(){
       if(softwareStage)return
       let target=canvas
@@ -581,37 +581,39 @@ const Causeway = (() => {
     else{
       canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();fallback()})
       canvas.addEventListener('webglcontextrestored',()=>{
+        // If the context failed before startup, keep the working Canvas
+        // scene until a full scene has actually been prepared.
+        if(!body)return
         recovery?.remove();recovery=null;softwareStage=null
       })
     }
-    // The same low-poly parts used by the software renderer can cover
-    // the first frame on WebGL. Upgrade the live scene, never the run.
-    let body,rack,stream,loading
-    function loadModels(){
-      if(!loading)loading=(async()=>{
-        await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)))
-        if(!await api.loadScripts('models')){loading=null;return false}
-        body=Humans.create(scene,{crowd:false})
+    // The startup screen covers the first real draw. Geometry and animation
+    // are required on WebGL; texture streaming continues after that frame.
+    async function prepare(report){
+      if(!softwareStage&&!body){
+        const ok=await api.loadScripts('models','high',report)
+        if(!ok&&!softwareStage)return false
+      }
+      if(!softwareStage&&!body){
         rack=Weapons.create(scene,{close:true})
         stream=Weapons.stream(scene)
-        api.draw()
+        body=Humans.create(scene,{crowd:false})
         Humans.ready.then(()=>{
           api.draw()
           // The range can share all of the live weapon resources. Use the
           // opening lull for its small UI script after the combat textures.
-          const prepare=()=>{
+          const warmRange=()=>{
             if(document.hidden){
-              document.addEventListener('visibilitychange',prepare,{once:true})
+              document.addEventListener('visibilitychange',warmRange,{once:true})
             }else if(!softwareStage&&typeof Armory==='undefined')api.loadScripts('armory')
           }
-          if(window.requestIdleCallback)window.requestIdleCallback(prepare,{timeout:900})
-          else setTimeout(prepare,120)
+          if(window.requestIdleCallback)window.requestIdleCallback(warmRange,{timeout:900})
+          else setTimeout(warmRange,120)
         })
-        return true
-      })()
-      return loading
+      }
+      api.draw()
+      return true
     }
-    if(renderer)loadModels()
     // The HUD uses a side view of the exact same weapon. Photograph it once
     // per unlock with the stage renderer, before rendering the regular view.
     // This avoids another WebGL context, network resources or external icons.
@@ -738,7 +740,7 @@ const Causeway = (() => {
       const {calls,triangles}=softwareStage?softwareStage.stats():renderer.info.render
       return {calls,triangles,weapons:!!rack&&!softwareStage,overflow:batch.overflow+scenery.overflow,software:!!softwareStage}
     }
-    return {start,finish,stats,portrait,loadModels,get software(){return !!softwareStage},get actors(){return !!body&&!softwareStage}}
+    return {start,finish,stats,portrait,prepare,get software(){return !!softwareStage},get actors(){return !!body&&!softwareStage}}
   }
   return {project,scale,create}
 })()

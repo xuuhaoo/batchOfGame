@@ -3,6 +3,45 @@
 :root{color-scheme:dark;--ivory:#f4e6c8;--brass:#d7b578;--fine:#987a4e;--steel:#20343b}
 body{font-family:"Iowan Old Style",Georgia,"Songti SC","STSong","SimSun",serif;color:var(--ivory);background:#131e21}
 body:before{display:none}
+/* The small winter panorama is decorative. The title, engraved frame and
+   progress gauge are available even while the connection is still cold. */
+#startup:not([hidden]){
+  gap:clamp(10px,1.7vh,18px);align-content:end;color:var(--ivory);
+  padding:24px 20px max(10vh,env(safe-area-inset-bottom));
+  background:linear-gradient(180deg,#08162321 12%,#1425331c 32%,#0f222da8 54%,#0c1b23f5 79%,#09141a),
+    radial-gradient(ellipse at 50% 30%,transparent 20%,#0a1b2796 94%),
+    url('./assets/dawn.webp') 61% 30%/cover no-repeat,#172b36
+}
+#startup::after{
+  content:"";pointer-events:none;position:absolute;inset:clamp(10px,2vmin,21px);
+  border:1px solid #deb8758c;outline:1px solid #c6ab7957;outline-offset:4px;
+  box-shadow:0 0 26px inset #10212d63,0 0 0 12px #050f1624
+}
+#startup::before{
+  content:"";height:clamp(44px,8vh,76px);width:min(75vw,380px);filter:drop-shadow(0 2px 3px #06202e);
+  background:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='370' height='74' viewBox='0 0 370 74'%3E%3Cg stroke='%23e3c387' stroke-width='1.25' fill='none'%3E%3Cpath d='M4 38h143m76 0h143M39 42h97m98 0h97'/%3E%3Cpath d='M137 38l7-4 7 4-7 4zm82 0 7-4 7 4-7 4zM185 2l6 8-6 5-6-5z' fill='%23eac987'/%3E%3Cpath d='M155 14l14 3 16-6 16 6 14-3-4 26q-3 17-26 31-23-14-26-31z' fill='%231a2f39' stroke-width='2'/%3E%3Cpath d='M161 21l9 1 15-6 15 6 9-1-3 18q-3 14-21 26-18-12-21-26z'/%3E%3C/g%3E%3Cpath d='M170 49l2-15-2-2v-5h5v4h4v-6h4v4h4v-4h4v6h4v-4h5v5l-2 2 2 15h-11v-7q-4-6-8 0v7zM185 58l-6-5h12z' fill='%23f2d499'/%3E%3C/svg%3E")
+}
+#startup strong{
+  font:800 clamp(40px,min(12vw,8vh),82px)/1.2 "Songti SC","STSong","SimSun",serif;
+  letter-spacing:.18em;text-indent:.18em;color:#ffebbb;text-shadow:0 2px #8f6235,0 4px 14px #081721
+}
+#startup p{font-size:clamp(14px,1.6vw,17px);letter-spacing:.07em;text-wrap:balance;color:#e6e4d8;margin:0 0 1.4vh;text-shadow:0 1px 3px #0b161c}
+#startup progress{
+  appearance:none;-webkit-appearance:none;border:1px solid #c7a86c;border-radius:1px;
+  width:min(74vw,412px);height:12px;background:#101b21;padding:2px;
+  box-shadow:0 0 0 2px #152328,0 0 0 3px #a17e4b8c,0 4px 10px #06090c
+}
+#startup progress::-webkit-progress-bar{background:#0b141b}
+#startup progress::-webkit-progress-value{background:linear-gradient(#ffdda1,#d6a358 48%,#b38242 53%,#e8bf79)}
+#startup progress::-moz-progress-bar{background:linear-gradient(#ffdda1,#d6a358 48%,#b38242 53%,#e8bf79)}
+#startup span{font:600 14px/1.6 Georgia,"Songti SC","STSong",serif;letter-spacing:.08em;color:#ebd2a0}
+#startup button:not([hidden]){border-color:#d2ad70;border-radius:2px;background:linear-gradient(#38515d,#182d36);box-shadow:inset 0 0 0 2px #112430;height:44px}
+@media(max-height:530px){
+  #startup:not([hidden]){gap:8px;padding-bottom:max(7vh,22px)}
+  #startup strong{font-size:clamp(30px,9.5vh,44px)}
+  #startup p{font-size:14px;max-width:90vw;margin:0 0 6px}
+}
+@media(max-height:385px){#startup p{display:none}#startup::before{height:36px}}
 #stage{border-radius:0;outline:0;box-shadow:none}
 #scene{display:none}
 #board{cursor:crosshair}
@@ -68,6 +107,21 @@ dialog .entry{display:flex;width:100%;min-width:0;align-items:center;text-align:
 .entry.muted canvas{filter:grayscale(.58);opacity:.81}
 .entry.muted em{color:#c69c81}
 .entry.issue,.entry.issue em{border-color:#cc7756;color:#ffc7a3}
+.productionSite h3,.queueSummary{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.productionSite h3 .key{flex:none;margin-left:auto;min-width:74px}
+.queueSummary{font-size:14px;line-height:1.6;color:var(--brass)}
+.workProgress{appearance:none;display:block;width:100%;height:9px;margin:3px 0 8px;border:1px solid #9e8252;background:#11191f}
+.workProgress::-webkit-progress-bar{background:#11191f}
+.workProgress::-webkit-progress-value{background:linear-gradient(#ffdd93,#ce9646)}
+.workProgress::-moz-progress-bar{background:#eabb6e}
+.productionList{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:5px;list-style:none;padding:0;margin:0 0 12px}
+.productionList li{display:flex;align-items:center;gap:7px;padding:4px 6px;border:1px solid #74654e;background:#0b161a88;text-align:left}
+.productionList li:first-child{border-color:#d0ac6e;background:linear-gradient(95deg,#58422977,#17292e)}
+.productionList li.blocked small{color:#ffad88}
+.productionList canvas{position:static;width:43px;height:auto;flex:none}
+.productionList span{display:grid;gap:2px;font-size:15px}
+.productionList small{color:#e2c799;font:500 12px/1.45 system-ui,sans-serif}
+.productionList .key{flex:none;margin-left:auto;min-width:51px}
 .marketrow{display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:5px;margin:5px 0}
 .marketrow.current{outline:1px solid var(--brass);outline-offset:2px}
 .marketrow.legend{color:var(--brass);font-size:14px}

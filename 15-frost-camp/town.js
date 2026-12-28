@@ -1,7 +1,7 @@
 'use strict'
 // One treasury per side. Costs use the order shown in the resource bar.
 const FrostTown=(()=>{
-  const keys=['food','wood','gold','stone'],names=['食','木','金','石']
+  const keys=['food','wood','gold','stone'],names=['食','木','金','石'],queueLimit=8
   const cost=c=>c.map((n,i)=>n?n+names[i]:'').filter(Boolean).join(' ')||'免费'
   // group, title, age, cost, width in tiles, hp, build time, atlas, ability.
   const defs={
@@ -75,6 +75,7 @@ const FrostTown=(()=>{
   const canTrain={center:['villager'],dock:['boat','galley','ballista','transport','warship'],market:['trader'],barracks:['spear','sword','banner'],range:['archer','crossbow','musketeer'],
     stable:['scout','horsebow','knight','lancer'],workshop:['ram','onager','gunner','cannon'],abbey:['healer'],castle:['banner','knight'],cavalry:['knight','lancer'],factory:['cannon','gunner','onager'],priory:['healer']}
   const fort=t=>['wall','gate','tower','keep','castle','cannonTower','watch','bastion','center'].includes(t)
+  const joinsWall=(b,side)=>b?.side===side&&['wall','gate','tower','keep','watch','cannonTower'].includes(b.type)
   const slots=t=>({center:12,castle:14,bastion:8,tower:5,keep:5,cannonTower:5,house:4})[t]||0
   const weapons={center:[5.4,10,2],tower:[6,15,1.1],keep:[6.4,22,1.45],cannonTower:[7.3,53,3.4],castle:[7,21,1.38],bastion:[5.6,14,1.6]}
   function create(g){
@@ -209,10 +210,13 @@ const FrostTown=(()=>{
       return ''
     }
     function locate(type,side,p,radius=11,requireCrew=false){
+      // A player can explicitly redirect a selected worker. Site suggestions
+      // check physical access, not whether the worker can be borrowed.
+      const crew=requireCrew&&s.units.filter(u=>u.side===side&&u.type==='villager'&&u.hp>0&&!u.inside&&!u.alert)
       for(let r=0;r<=radius;r++)for(let j=-r;j<=r;j++)for(let i=-r;i<=r;i++){
         if(Math.max(Math.abs(i),Math.abs(j))!==r)continue
         const b=footprint(type,p.x+i,p.y+j)
-        if(!site(b,side,[b],true)&&(!requireCrew||builders(side,b,1).length))return b
+        if(!site(b,side,[b],true)&&(!crew||crew.some(u=>map.reachable(u,b,1))))return b
       }
       return null
     }
@@ -253,18 +257,47 @@ const FrostTown=(()=>{
       map.rebuild()
       return true
     }
-    function builders(side,at,limit=3){
+    const finishFirst=u=>u.job&&(u.job!=='gather'||!u.autoTask)
+    function builders(side,at,limit=3,queueIfBusy=false){
       const candidates=s.units.filter(u=>u.side===side&&u.type==='villager'&&u.hp>0&&!u.inside&&!u.alert)
-        .sort((a,b)=>dist(a,at)-dist(b,at)+(!a.job?-5:a.job==='build'?30:0)-(!b.job?-5:b.job==='build'?30:0))
+      if(side){
+        candidates.sort((a,b)=>dist(a,at)-dist(b,at)+(!a.job?-5:a.job==='build'?30:0)-(!b.job?-5:b.job==='build'?30:0))
+      }else{
+        const priority=u=>!u.job?0:finishFirst(u)?(u.job==='gather'?3:4):u.returning||u.workAfter>s.time?2:1
+        candidates.sort((a,b)=>priority(a)-priority(b)||dist(a,at)-dist(b,at))
+      }
       const list=[],reach=at.kind==='fish'?3.08:at.kind&&at.type!=='farm'?.86:1
       for(const u of candidates){
         if(list.length>=limit)break
+        if(!side){
+          if(s.alarm||u.alarm||u.workPaused||u.commands?.length||u.focus)continue
+          if(!u.job&&u.workAfter>s.time)continue
+          if(u.job&&!['gather','build','repair'].includes(u.job))continue
+          if(finishFirst(u)&&(!queueIfBusy||list.length))continue
+        }
         if(!map.reachable(u,at,reach))continue
         list.push(u)
+        if(!side&&finishFirst(u))break
       }
       return list
     }
-    function task(u,job,target,waypoints=[]){
+    function task(u,job,target,waypoints=[],automatic=false){
+      if(!u.side&&u.type==='villager'&&job!=='shelter'&&u.job!=='shelter'){
+        // The bell keeps its own snapshot. Keep the interrupted harvest
+        // separate so a builder can also shelter and finish the site later.
+        const next=job||u.commands?.[0]?.job
+        if(next==='build'||next==='repair'){
+          if(u.job==='gather'){
+            u.former=u.target;u.formerReturning=u.returning;u.formerAuto=u.autoTask
+          }
+        }else if(job||!u.commands?.length){
+          u.former=null;u.formerReturning=false;u.formerAuto=false
+        }
+        if(job)u.workPaused=job==='stop'
+        if(!job&&(u.job==='move'||u.job==='attackMove'))u.workAfter=s.time+10
+        else if(job)u.workAfter=0
+        u.autoTask=automatic
+      }
       u.job=job;u.target=target?.id||0;u.goal=null;u.focus=0;u.path=null;u.todo=waypoints;u.walking=false
       u.returning=!!(u.load&&u.kind!==resourceKind(target)&&job==='gather')
       if(job!=='shelter')u.alert=false
@@ -280,7 +313,7 @@ const FrostTown=(()=>{
           continue
         }
         u.commands=[]
-        if(job==='build'&&u.job==='gather')u.former=u.target
+        if(u.side&&job==='build'&&u.job==='gather')u.former=u.target
         const order=targets.slice(i%targets.length).concat(targets.slice(0,i%targets.length))
         task(u,job,order[0],order.slice(1).map(t=>t.id))
       }
@@ -296,7 +329,12 @@ const FrostTown=(()=>{
         const reason=site(b,side,points)
         if(reason)return fail(reason)
       }
-      if(!workers?.length)workers=builders(side,points[0],type==='wall'?5:d.size+1)
+      if(!workers?.length){
+        workers=builders(side,points[0],type==='wall'?5:d.size+1,true)
+        // If everyone is busy, reserve one worker after the current job.
+        // Explicitly selected workers still take the new order immediately.
+        if(!side&&workers.length&&finishFirst(workers[0]))append=true
+      }
       if(!workers.length)return fail('需要可派遣的村民')
       const due=price(type,side).map(n=>n*points.length)
       if(!pay(side,due))return fail('资源不足 · '+cost(due))
@@ -333,7 +371,7 @@ const FrostTown=(()=>{
       const fail=msg=>{if(!side)g.message(msg);return false}
       if(unit?!canTrain[b.type]?.includes(key):entry[1]!==b.type)return false
       if(e.age<age)return fail('需'+FrostMap.ages[age-1])
-      if(b.queue.length+bulk>8)return fail('队列最多 8 项')
+      if(b.queue.length+bulk>queueLimit)return fail('队列最多 '+queueLimit+' 项')
       if(!unit&&(e.tech[key]||s.buildings.some(v=>v.side===side&&v.queue.some(q=>q.key===key))))return fail('已研究或已加入队列')
       if(unit){
         if(room(side)<entry.pop*bulk)return fail('人口不足，请先建民居')
@@ -349,6 +387,18 @@ const FrostTown=(()=>{
       const q=b.queue.splice(i,1)[0]
       if(!q)return
       refund(b.side,q.kind==='train'?FrostDefense.units[q.key].price:tech[q.key][3])
+    }
+    // Queue entries store work left. The clock and the estimates both use
+    // the current bonuses, including changes partway through a batch.
+    function productionRate(b,q){
+      const side=b.side,e=faction(side)
+      if(q.kind==='tech')return 1+Math.min(2,all(side,'university').length)*.2
+      let rate=1
+      if(b.type==='barracks')rate+=Math.min(2,all(side,'forge').length)*.1
+      else if(b.type==='stable'&&e.nation===2)rate+=.3
+      else if(b.type==='workshop'&&e.tech.engineering)rate+=.3
+      if(!side&&FrostDefense.units[q.key].role==='rider'&&g.realm.bonus(2))rate*=1.2
+      return rate
     }
     function finishQueue(b,q){
       const e=faction(b.side)
@@ -370,25 +420,26 @@ const FrostTown=(()=>{
         e.xp+=18
       }
     }
-    function deposit(u){
+    function deposit(u,kind=u.kind,safe){
       let best=null,dd=Infinity
       for(const b of s.buildings){
         if(!b.built||b.hp<=0||b.side!==u.side)continue
         if(b.type!=='center'&&b.type!=='store'&&!(
-          (u.kind==='fish'&&(b.type==='smoke'||b.type==='dock'))||
-          (u.kind==='wood'&&b.type==='lumber')||(u.kind==='food'&&b.type==='mill')||
-          ((u.kind==='gold'||u.kind==='stone')&&b.type==='mine')))continue
+          (kind==='fish'&&(b.type==='smoke'||b.type==='dock'))||
+          (kind==='wood'&&b.type==='lumber')||(kind==='food'&&b.type==='mill')||
+          ((kind==='gold'||kind==='stone')&&b.type==='mine')))continue
         const d=range(u,b)
-        if(d<dd&&map.reachable(u,b,.89)){best=b;dd=d}
+        if(d<dd&&(!safe||safe(b))&&map.reachable(u,b,.89)){best=b;dd=d}
       }
       return best
     }
-    function resource(u,kind,at=u){
+    function resource(u,kind,at=u,safe){
       let best,dd=Infinity
       const test=n=>{
         if(resourceKind(n)!==kind||n.stock<=0&&n.type!=='farm')return
         if(!u.side&&!g.army.seen(n))return
-        if(n.type==='farm'&&s.units.filter(v=>v!==u&&v.target===n.id&&v.job==='gather').length>=2)return
+        if(safe&&(n.stock<=.01||!safe(n)))return
+        if(n.type==='farm'&&s.units.filter(v=>v!==u&&(v.target===n.id&&v.job==='gather'||!u.side&&v.former===n.id)).length>=2)return
         const d=dist(n,at)+(u.boat||!((u.y-map.river(u.x))*(n.y-map.river(n.x))<0)||kind==='fish'?0:10)
         if(d<dd&&(u.boat||map.reachable(u,n,n.kind==='fish'?3.08:n.type==='farm'?.52:.86))){dd=d;best=n}
       }
@@ -399,19 +450,21 @@ const FrostTown=(()=>{
     function gather(u,dt){
       const e=faction(u.side),v=u.speed*(e.tech.handcart?1.18:1)
       if(u.returning){
-        const d=deposit(u)
+        const d=deposit(u,u.kind,u.autoTask?safeWork:null)
         if(!d){u.returning=false;task(u,null);return}
         if(map.walk(u,d,.89,dt,false,v*(near(u,u.side,'store',6)?1.25:1))){
           if(u.kind==='fish')g.fishing.land(u.side,u.load)
           else credit(u.side,u.kind,u.load)
           e.xp+=u.load*.15;u.load=0;u.returning=false
+          // A queued order takes priority over another harvesting trip.
+          if(!u.side&&u.commands?.length)task(u,null)
         }
         return
       }
       let n=g.get(u.target)
       if(!n||n.type==='farm'&&n.hp<=0||n.type!=='farm'&&n.stock<=.01||!map.reachable(u,n,n.kind==='fish'?3.08:n.type==='farm'?.52:.86)){
         if(u.load){u.returning=true;return}
-        if(u.commands?.length){task(u,null);return}
+        if(u.commands?.length||u.autoTask){task(u,null);return}
         n=resource(u,resourceKind(n)||u.kind,n||u)
         if(!n){task(u,null);return}
         u.target=n.id
@@ -436,25 +489,35 @@ const FrostTown=(()=>{
       u.load+=amount;u.work=1
       if(u.load>=cap-.001||n.stock<=.01)u.returning=true
     }
+    function resumeWork(u,b){
+      if(u.commands?.length)return task(u,null)
+      let previous=g.get(u.former)
+      if(!u.side&&previous?.type==='farm'&&s.units.filter(t=>t.job==='gather'&&t.target===previous.id).length>=2)previous=null
+      if((u.side||!previous&&!u.load)&&b?.built&&b.hp>0&&b.type==='farm'&&s.units.filter(t=>t.job==='gather'&&t.target===b.id).length<2)
+        return task(u,'gather',b,[],!!u.autoTask)
+      const returning=u.formerReturning
+      u.former=null
+      if(!resourceKind(previous)&&(u.side||!u.load))return task(u,null)
+      task(u,'gather',previous,[],!!u.formerAuto)
+      if(!u.side){
+        if(u.load&&returning)u.returning=true
+        // Give the villager a chance to finish a delivery between calls.
+        if(previous)u.workAfter=s.time+8
+      }
+    }
     function work(u,dt){
       const e=faction(u.side)
       if(u.job==='gather')return gather(u,dt)
       if(u.job!=='build'&&u.job!=='repair')return false
       const b=g.get(u.target)
-      if(!b||b.hp<=0||(u.job==='build'?b.built:b.hp>=b.max-.01)){
+      if(!b||b.hp<=0||(u.job==='build'?b.built:b.hp>=b.max-.01)||!u.side&&!map.reachable(u,b,1)){
         let v
         while(u.todo.length&&!v){
           const a=g.get(u.todo.shift())
-          if(a?.hp>0&&!a.built)v=a
+          if(a?.hp>0&&!a.built&&(u.side||map.reachable(u,a,1)))v=a
         }
         if(v){u.target=v.id;return}
-        if(u.commands?.length){task(u,null);return}
-        if(b?.built&&b.type==='farm'&&s.units.filter(t=>t.job==='gather'&&t.target===b.id).length<2)return task(u,'gather',b)
-        const previous=g.get(u.former)
-        u.former=null
-        if(previous&&resourceKind(previous))task(u,'gather',previous)
-        else task(u,null)
-        return
+        return resumeWork(u,b)
       }
       if(!map.walk(u,b,1,dt,false,u.speed*(e.tech.handcart?1.18:1)))return
       u.work=1
@@ -467,7 +530,11 @@ const FrostTown=(()=>{
       }else{
         const inc=Math.min(b.max-b.hp,32*dt*(!u.side&&g.realm.bonus(4)&&defs[b.type].group==='城防'?1.35:1))
         if(e.stock.wood>=inc*.042){b.hp+=inc;e.stock.wood-=inc*.042;b.fire=Math.max(0,(b.fire||0)-dt*6)}
-        else {task(u,null);if(!u.side)g.message('木材不足，抢修暂停')}
+        else if(u.side)task(u,null)
+        else{
+          if(!u.autoTask)g.message('木材不足，抢修暂停')
+          resumeWork(u)
+        }
         if(b.rescue&&b.hp>=b.max*.95){s.stats.rescued++;b.rescue=false;g.event('边堡修复',b)}
       }
     }
@@ -498,11 +565,109 @@ const FrostTown=(()=>{
       e.restocks[i]=s.time+100
       return true
     }
+    // Check the whole workforce together, without running a path search for
+    // every idle villager every simulation step. Only known threats count.
+    let dispatchAt=0,threats=[]
+    const safeWork=p=>!threats.some(([t,r])=>range(t,p)<=r)
+    function dispatch(){
+      if(s.alarm)return
+      const enabled=s.autoWork!==false,bank=faction(0).stock
+      const workers=s.units.filter(u=>!u.side&&u.type==='villager'&&u.hp>0&&!u.inside&&!u.alert&&!u.alarm)
+      if(!workers.length)return
+      threats=[]
+      for(const u of s.units)if(u.side&&u.hp>0&&!u.inside&&FrostDefense.units[u.type].damage&&g.army.visible(u))
+        threats.push([u,Math.max(5,g.army.reach(u)+2)])
+      for(const b of s.buildings)if(b.side&&b.built&&b.hp>0&&weapons[b.type]&&g.army.visible(b))
+        threats.push([b,g.army.reach(b)+2])
+      const covered=new Set(),available=[],staff={food:0,wood:0,gold:0,stone:0}
+      let harvesting=0
+      for(const u of workers){
+        if(u.job==='build'||u.job==='repair'){
+          covered.add(u.target)
+          for(const id of u.todo)covered.add(id)
+        }
+        if(u.commands?.length){
+          for(const cmd of u.commands)if(cmd.job==='build'||cmd.job==='repair')covered.add(cmd.id)
+          continue
+        }
+        if(u.workPaused)continue
+        if(!u.job&&u.former)resumeWork(u)
+        if(u.autoTask&&threats.length&&(!safeWork(u)||!safeWork(g.get(u.target)||u))){
+          if(u.job==='build'||u.job==='repair')resumeWork(u)
+          if(u.job==='gather'&&!safeWork(g.get(u.target)||u))task(u,null)
+          if(!safeWork(u)){
+            const shelter=deposit(u,u.kind,safeWork)
+            const goal=shelter&&map.nearest(shelter,0)
+            if(goal&&map.reachable(u,goal,.48))g.army.order([u],goal)
+          }
+          continue
+        }
+        if(u.workAfter>s.time)continue
+        if(u.job==='gather'){
+          harvesting++
+          const k=resourceKind(g.get(u.target))
+          if(k in staff)staff[k]++
+          if(!u.autoTask||u.returning)continue
+        }else if(u.job||u.focus)continue
+        if(safeWork(u))available.push(u)
+      }
+      if(!available.length)return
+      const local=(u,p)=>(u.y-map.river(u.x))*(p.y-map.river(p.x))>=0
+      const sites=[]
+      for(const b of s.buildings){
+        if(b.side||b.hp<=0||covered.has(b.id))continue
+        if(b.built){
+          if(!(b.automatic??enabled)||b.hp>=b.max-.01||bank.wood<Math.min(1,(b.max-b.hp)*.042))continue
+        }else if(!enabled)continue
+        if(!safeWork(b))continue
+        const priority=b.fire>0?0:b.automatic||b.built&&b.hp<b.max*.5?1:!b.built?2:3
+        sites.push({b,priority,closest:Math.min(...available.map(u=>range(u,b)))})
+      }
+      sites.sort((a,b)=>a.priority-b.priority||a.closest-b.closest)
+      for(const {b} of sites){
+        let best=-1,score=Infinity
+        for(let i=0;i<available.length;i++){
+          const u=available[i],d=range(u,b)
+          if(d>24||!local(u,b))continue
+          // Keep at least half the workforce gathering. An explicit harvest
+          // order is never interrupted to staff another site.
+          if(u.job&&harvesting<=Math.ceil(workers.length/2))continue
+          const rank=d+(u.job?25:0)
+          if(rank<score&&map.reachable(u,b,1)){best=i;score=rank}
+        }
+        if(best<0)continue
+        const [u]=available.splice(best,1)
+        if(u.job)harvesting--
+        task(u,b.built?'repair':'build',b,[],true)
+        if(!available.length)return
+      }
+      if(!enabled)return
+      for(const u of available){
+        if(u.job)continue
+        if(u.load){
+          if(deposit(u,u.kind,safeWork))task(u,'gather',null,[],true)
+          else u.workAfter=s.time+4
+          continue
+        }
+        let best,score=Infinity
+        for(const kind of keys){
+          const n=resource(u,kind,u,p=>local(u,p)&&safeWork(p))
+          if(!n||!deposit(u,kind,safeWork))continue
+          const rank=dist(u,n)+staff[kind]*(kind==='food'||kind==='wood'?2:4)-
+            (kind==='wood'&&bank.wood<10?20:bank[kind]<60?4:0)
+          if(rank<score){score=rank;best=n}
+        }
+        if(best){
+          staff[resourceKind(best)]++
+          task(u,'gather',best,[],true)
+        }else u.workAfter=s.time+4
+      }
+    }
     function tick(dt){
       for(const b of s.buildings){
         if(!b.built||b.hp<=0)continue
         const q=b.queue[0],side=b.side,e=faction(side)
-        if(b.automatic&&b.hp<b.max-1&&s.time>=(b.repairAt||0)){
+        if(side&&b.automatic&&b.hp<b.max-1&&s.time>=(b.repairAt||0)){
           b.repairAt=s.time+4
           if(e.stock.wood>=1&&!s.units.some(v=>v.target===b.id&&v.job==='repair')){
             const list=builders(side,b,1).filter(v=>!v.job||v.job==='gather')
@@ -514,13 +679,7 @@ const FrostTown=(()=>{
         if(b.type==='abbey'||b.type==='priory')for(const u of s.units)if(u.side===side&&u.hp>0&&u.hp<u.max&&range(u,b)<5&&!u.boat)
           u.hp=Math.min(u.max,u.hp+dt*(e.tech.medicine?5.6:3.5))
         if(!q)continue
-        let factor=1
-        if(q.kind==='tech')factor+=Math.min(2,all(side,'university').length)*.2
-        else if(b.type==='barracks')factor+=Math.min(2,all(side,'forge').length)*.1
-        else if(b.type==='stable'&&e.nation===2)factor+=.3
-        else if(b.type==='workshop'&&e.tech.engineering)factor+=.3
-        if(!side&&q.kind==='train'&&FrostDefense.units[q.key].role==='rider'&&g.realm.bonus(2))factor*=1.2
-        q.left-=dt*factor
+        q.left-=dt*productionRate(b,q)
         if(q.left<=0){
           if(q.kind==='train'){
             const {used,cap}=count(side)
@@ -529,6 +688,7 @@ const FrostTown=(()=>{
           finishQueue(b,b.queue.shift())
         }
       }
+      if(s.time>=dispatchAt){dispatchAt=s.time+.8;dispatch()}
       for(const [side,e] of s.factions.entries()){
         if(e.recruits?.length){
           const {used,cap}=count(side)
@@ -550,7 +710,7 @@ const FrostTown=(()=>{
         }
       }
     }
-    return {all,has,near,count,room,freightPop,pay,refund,credit,price,locked,footprint,site,locate,building,upgradeCost,upgrade,builders,task,assignGroup,place,queue,cancel,resource,work,trade,request,tick}
+    return {all,has,near,count,room,freightPop,pay,refund,credit,price,locked,footprint,site,locate,building,upgradeCost,upgrade,builders,task,assignGroup,place,queue,cancel,productionRate,resource,work,trade,request,tick}
   }
-  return {create,defs,tech,keys,names,cost,canTrain,freight,fort,slots,weapons}
+  return {create,defs,tech,keys,names,cost,canTrain,queueLimit,freight,fort,joinsWall,slots,weapons}
 })()
