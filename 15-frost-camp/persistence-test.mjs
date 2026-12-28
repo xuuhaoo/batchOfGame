@@ -342,6 +342,7 @@ for(const engine of engines){
       assert.equal((await state()).stock.wood,before.stock.wood-54)
       await step(3600)
       assert.deepEqual(await page.evaluate(()=>lab.run.inspect().town.all(0,'wall').map(v=>[v.x,v.y])),planned.path)
+      assert.ok(await page.evaluate(()=>lab.run.inspect().town.all(0,'wall').every(b=>b.built&&b.hp===b.max)))
       await snap('built')
     })
     await run('trackpad',[1400,855],false,async({page,click,step,state,key,press,menu,snap,point,reload,ready})=>{

@@ -585,6 +585,7 @@ test('连续筑墙、升级、改门，封闭区域的城门完工立刻开放�
   assert.equal(walls.length,line.length)
   g.tick(55)
   assert.ok(walls.every(b=>b.built))
+  assert.ok(walls.every(b=>b.hp===b.max),'整排无损墙完工时不应触发抢修')
   const wall=walls[7],max=wall.max
   assert.equal(town.upgrade(wall),false)
   s.factions[0].age=3
@@ -618,8 +619,11 @@ test('连续筑墙、升级、改门，封闭区域的城门完工立刻开放�
   const u=h.army.spawn(0,'villager',{x:17,y:54}),out={x:17,y:49}
   const gate=h.town.place(0,[h.town.footprint('gate',17,52)],[u])[0]
   assert.equal(h.map.reachable(u,out,.5),false)
+  gate.automatic=false
+  h.army.harm(gate,25,1,'ram')
   h.tick(10)
   assert.ok(gate.built&&h.map.reachable(u,out,.5))
+  assert.ok(Math.abs(gate.hp-(gate.max-25))<1e-7,'完工时应保留工地遭受的实际伤害')
   h.army.order([u],out)
   h.tick(5)
   assert.ok(h.FrostMap.dist(u,out)<.6)
@@ -633,9 +637,12 @@ test('旧档半血墙门迁移、升级、研究城垛和改门时保留受损�
   s.factions[0].age=3
   const wall=town.building(0,town.footprint('wall',14,54),true)
   const gate=town.building(0,town.footprint('gate',16,54),true)
+  const intact=town.building(0,town.footprint('wall',15,54),true)
+  intact.hp-=1e-12
   // Reproduce the previous save format before the higher base durability.
   wall.max=210;wall.hp=105;gate.max=310;gate.hp=155
   const h=g.reopen(),w=h.get(wall.id),door=h.get(gate.id)
+  assert.equal(h.get(intact.id).hp,intact.max,'旧存档中完工后的舍入误差不应触发抢修')
   for(const [b,levels] of [[w,[1200,2280,3600]],[door,[960,1824,2880]]]){
     for(const [i,max] of levels.entries()){
       if(i)assert.ok(h.town.upgrade(b))

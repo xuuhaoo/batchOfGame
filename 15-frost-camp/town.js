@@ -249,9 +249,12 @@ const FrostTown=(()=>{
       b.max=max
     }
     // Preserve damage and construction progress when loading older cities.
-    for(const b of s.buildings)if(b.hp>0&&barrier(b.type)){
-      if(![1,2,3].includes(b.lv))b.lv=1
-      resizeHp(b,true)
+    for(const b of s.buildings)if(b.hp>0){
+      if(barrier(b.type)){
+        if(![1,2,3].includes(b.lv))b.lv=1
+        resizeHp(b,true)
+      }
+      if(b.built&&b.max-b.hp<1e-7)b.hp=b.max
     }
     function building(side,point,ready=false){
       const {type,x,y,size}=point,d=defs[type],max=maxHp(type,side,1)
@@ -436,7 +439,8 @@ const FrostTown=(()=>{
       return targets
     }
     function complete(b){
-      b.work=1;b.built=true
+      if(b.max-b.hp<1e-7)b.hp=b.max
+      b.built=true
       if(b.type==='gate')map.rebuild()
       const e=faction(b.side),d=defs[b.type]
       e.xp+=b.size*7
@@ -623,9 +627,12 @@ const FrostTown=(()=>{
       if(u.job==='build'){
         const team=s.units.filter(v=>v.job==='build'&&v.target===b.id&&range(v,b)<=1&&v.hp>0).length
         const bonus=!u.side&&g.realm.bonus(4)&&defs[b.type].group==='城防'?1.35:1
-        const inc=Math.min(1-b.work,dt*bonus/(defs[b.type].time*(1+Math.max(0,team-1)*.24)))
-        b.work+=inc;b.hp=Math.min(b.max,b.hp+b.max*.82*inc)
-        if(b.work>=1-.0001)complete(b)
+        // Credit the final fraction of work without healing damage taken on site.
+        const progress=b.work+dt*bonus/(defs[b.type].time*(1+Math.max(0,team-1)*.24))
+        const next=progress>=1-.0001?1:progress
+        b.hp=Math.min(b.max,b.hp+b.max*.82*(next-b.work))
+        b.work=next
+        if(b.work===1)complete(b)
       }else{
         const inc=Math.min(b.max-b.hp,(barrier(b.type)?48:32)*dt*(!u.side&&g.realm.bonus(4)&&defs[b.type].group==='城防'?1.35:1))
         const wood=inc*repairWood(b)
