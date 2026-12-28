@@ -22,6 +22,7 @@ async function checkWarmup(browser,mode){
   page.setDefaultTimeout(6000)
   const events=[],exceptions=[]
   const order=optional.includes(mode)
+  if(mode==='retry')await page.clock.install()
   await page.addInitScript(({mode,order,initial})=>{
     if(order){
       const hold=new Promise(done=>{window.releaseIdle=done})
@@ -84,6 +85,11 @@ async function checkWarmup(browser,mode){
         return [lab.api.time,s.time,s.started,s.selected,s.camera]
       })
       const frozen=await before()
+      // A slow network or a delayed decoder can take longer than the old
+      // 30 s cutoff. Completion must still reveal the game without a retry.
+      await page.clock.fastForward(45000)
+      assert.deepEqual(await stage(),[true,'hidden'])
+      assert.deepEqual(await before(),frozen)
       await page.keyboard.press('Enter')
       await page.keyboard.press('a')
       await page.keyboard.down('ArrowRight')

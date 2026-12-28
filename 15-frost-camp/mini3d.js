@@ -101,15 +101,11 @@ const FrostView=(()=>{
       const img=new Image()
       img.decoding='async';img.fetchPriority=priority
       const work=new Promise(resolve=>{
-        const timeout=setTimeout(()=>{
-          img.onload=img.onerror=null
-          img.removeAttribute('src')
-          resolve(null)
-        },30000)
-        img.onerror=()=>{clearTimeout(timeout);resolve(null)}
+        // A slow transfer may still be making progress. Let the browser
+        // signal failure and keep the startup retry control available.
+        img.onerror=()=>resolve(null)
         img.onload=async()=>{
-          try{await img.decode?.()}catch{clearTimeout(timeout);resolve(null);return}
-          clearTimeout(timeout)
+          try{await img.decode?.()}catch{resolve(null);return}
           resolve(img.naturalWidth?img:null)
         }
         img.src=source.getAttribute('src')
@@ -140,7 +136,8 @@ const FrostView=(()=>{
         const todo=[...required].filter(key=>!images[key])
         let done=required.size-todo.length,failed=false
         report(done,required.size)
-        const workers=Array.from({length:Math.min(4,todo.length)},async()=>{
+        const slow=navigator.connection?.saveData||/2g/.test(navigator.connection?.effectiveType||'')
+        const workers=Array.from({length:Math.min(slow?2:4,todo.length)},async()=>{
           while(todo.length&&!isGone){
             const key=todo.shift()
             errors.delete(key)
@@ -173,12 +170,13 @@ const FrostView=(()=>{
       idleJob=0
       if(isGone||document.hidden||!waiting.size)return
       const now=performance.now()
-      // Only a stalled fetch may let another background request pass it.
+      // Leave room for urgent art without starting the whole queue when
+      // all transfers are slow. A visible asset may still jump the queue.
       const active=[...pending.values()].filter(v=>now-v.at<2400)
       const first=[...waiting].filter(([k])=>!(errors.get(k)?.until>now)).sort((a,b)=>b[1]-a[1])[0]
       if(!first){schedule(450);return}
       const [key,rank]=first
-      if(active.length>=(rank>=10?2:1)){schedule(120);return}
+      if(pending.size>=3||active.length>=(rank>=10?2:1)){schedule(120);return}
       load(key,rank>=10?'auto':'low')
       schedule(rank>=10?45:180)
     }
