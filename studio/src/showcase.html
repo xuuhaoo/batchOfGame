@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>六号游戏厅 · 实机与试玩</title>
+<style>
+ *{box-sizing:border-box}
+ :root{--ink:#142a3f;--paper:#f7f6ef;--gold:#ffce40;--sea:#0e665e;color:var(--ink);font:600 1rem/1.5 "PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+ body,h1,h2,p,form{margin:0}
+ main,body{background-color:var(--paper);background-image:radial-gradient(#152d4611 .95px,transparent .99px);background-size:15px 15px}
+ main{max-inline-size:1140px;padding:38px clamp(16px,3.2vw,36px) 35px;margin-inline:auto}
+ a,button{font:inherit;color:inherit;touch-action:manipulation;cursor:pointer;text-underline-offset:.25em}
+ button{border:0;background:transparent;padding:0}
+ :is(a,button):focus-visible{outline:4px solid #096bcc;outline-offset:4px}
+ .topbar,.brand,article header,h2,.actions,nav,.panel-head{display:flex;align-items:center;gap:12px}
+ .topbar{justify-content:space-between;flex-wrap:wrap;margin-bottom:26px}
+ .brand{gap:15px}
+ .logo{width:clamp(53px,7vw,74px);transform:rotate(-8deg)}
+ h1{font-size:clamp(1.85rem,4.1vw,2.85rem);font-weight:950;line-height:1.2;-webkit-text-stroke:.03em}
+ .brand p{margin-top:5px;color:#435b6d;font-size:clamp(.8rem,1.6vw,.98rem);font-weight:650}
+ nav{gap:16px;font-size:.94rem}
+ nav a{min-height:44px;display:inline-flex;align-items:center}
+ nav a:last-child{padding:0 14px;border:2px solid var(--ink);box-shadow:0 3px var(--ink);background:var(--gold);border-radius:14px;text-decoration:none}
+ .shelf{display:grid;gap:26px 22px;grid-template-columns:repeat(3,minmax(0,1fr))}
+ article{background:white;border:2px solid var(--ink);border-radius:24px;box-shadow:0 5px 0 var(--ink);padding:15px 12px 13px;container-type:inline-size}
+ article header{justify-content:space-between;gap:6px;margin:0 4px}
+ article h2{font-size:clamp(1.17rem,7.2cqw,1.45rem);letter-spacing:.02em;font-weight:850;gap:9px}
+ h2 span{display:grid;place-items:center;background:var(--ink);color:var(--gold);font:800 1rem/1 system-ui;width:34px;aspect-ratio:1;border-radius:11px}
+ article b{font-size:.86rem;background:#e4eef5;color:#2d4759;padding:2px 8px;border-radius:8px}
+ article p{font-size:.94rem;margin:6px 4px 13px;color:#456075}
+ .poster,.poster img{display:block;inline-size:100%;block-size:auto;border-radius:14px;aspect-ratio:27/50;background:#10283f}
+ .poster{position:relative}
+ .actions{gap:9px;margin-top:13px}
+ .actions a,.actions button,.play{align-items:center;justify-content:center;display:flex;gap:6px;border-radius:12px;min-height:47px;font-weight:800}
+ .actions a,.actions button{flex:1;font-size:clamp(.88rem,5.2cqw,1rem)}
+ .actions button{color:white;background:var(--ink)}
+ .actions small{color:#cde2ed;font-variant-numeric:tabular-nums}
+ .actions a,.play{background:var(--gold);color:#442e0f;text-decoration:none}
+ .actions span{font-size:.8rem}
+ .tagline{display:none}
+ footer{text-align:center;font-size:.875rem;margin:24px auto 0;padding:0 4px;color:#44596b}
+ dialog{position:fixed;border:0;border-radius:24px;background:white;color:var(--ink);width:min(94vw,790px);max-width:none;max-height:94dvh;box-shadow:0 13px 50px #030d1777;padding:0}
+ dialog::backdrop{background:#06172bd6}
+ html:has(dialog[open]){overflow:hidden}
+ .inside{--vw:min(46vw,45dvh,426px);display:grid;grid-template-columns:var(--vw) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);max-height:94dvh}
+ .panel-head{justify-content:space-between;padding:14px 18px 10px;position:sticky;top:0;z-index:2;background:white}
+ .panel-head h2{font-size:1.5rem;font-weight:900}
+ form button{font-weight:800;background:#ebf0f5;border-radius:12px;padding:8px 13px;min-height:45px;font-size:.95rem}
+ video{display:block;width:100%;height:auto;max-height:94dvh;aspect-ratio:27/50;grid-column:1;grid-row:1/3;background:#081e35;object-fit:contain;align-self:center}
+ video::cue{font-size:.86rem;background:#042037d4}
+ .panel{overflow:auto;padding:2px 18px 18px;overscroll-behavior:contain;scroll-padding-block:8px}
+ .panel p{font-size:.95rem;color:#475e72}
+ .chapters{list-style:none;margin:13px auto;padding:0;display:grid;gap:6px}
+ .chapters button{background:#eaf0f5;border:2px solid transparent;display:flex;align-items:center;gap:12px;padding:6px 10px;text-align:left;width:100%;font-weight:700;border-radius:12px;font-size:.94rem;min-height:46px}
+ .chapters button[aria-current]{background:#d6f4ea;color:#123c3a;border-color:#0b736b}
+ time{font:800 .84rem ui-monospace,monospace;color:#1d5375}
+ .tools{display:flex;justify-content:space-evenly;align-items:center;gap:9px;flex-wrap:wrap;margin-top:9px;font-size:.88rem}
+ .tools [hidden]{display:none}
+ .tools a{display:inline-flex;align-items:center;min-height:44px}
+ .feedback:empty{display:none}
+ .panel .feedback{color:#95351e;font-size:14px;margin:6px 0}
+ @media(hover:hover){.poster:hover{outline:3px solid #137978;outline-offset:3px}.actions :is(button,a):hover,.play:hover,form button:hover{filter:brightness(.94)}.chapters button:hover{border-color:#136354}}
+ @media(max-width:905px){.shelf{grid-template-columns:repeat(2,minmax(0,1fr))}main{max-inline-size:810px}}
+ @media(max-width:620px){.shelf{grid-template-columns:1fr}main{max-inline-size:440px;padding-top:22px}.topbar{gap:13px;margin-bottom:19px}nav{width:100%;justify-content:space-between}}
+ @media(max-width:690px) and (orientation:portrait){
+   dialog{max-height:96dvh;width:min(96vw,445px);border-radius:18px}
+   .inside{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr);height:96dvh;max-height:96dvh}
+   .panel-head{padding:8px 14px}
+   video{grid-column:auto;grid-row:auto;max-height:54dvh}
+   .panel{padding:10px 12px 15px;overflow:auto}
+   .panel-head h2{font-size:1.23rem}
+ }
+ @media(max-height:520px) and (orientation:landscape){
+   .inside{--vw:47dvh;max-height:94dvh}
+   .panel-head{padding:7px 12px 5px}
+   .panel-head h2{font-size:1.25rem}
+   .panel{padding:0 12px 15px}
+ }
+ @media(max-width:350px){
+   .brand{gap:10px}.logo{width:44px}.brand p{font-size:.76rem}
+   nav,article p{font-size:.84rem}.actions{gap:5px}
+   .actions button,.actions a{gap:4px}
+ }
+ .print nav,.print .actions,.print footer{display:none}
+ .print .tagline{display:block;color:#20384b;font-weight:850;font-size:1.2rem;border-radius:50px;background:var(--gold);padding:7px 23px;border:2px solid;box-shadow:0 3px 0 var(--ink)}
+ .print main{padding:29px 30px 34px}
+</style>
+</head>
+<body>
+<main>
+ <header class="topbar">
+  <div class="brand"><!--LOGO--><div><h1>六号游戏厅</h1><p>6 款游戏　127 个手工关　无尽挑战</p></div></div>
+  <nav aria-label="资料和游戏"><a href="./抖音小游戏广告图鉴.html">广告玩法图鉴</a><a href="./六款小游戏-离线合集.zip" download>下载离线合集 ↓</a></nav>
+  <span class="tagline">游戏实机画面</span>
+ </header>
+ <section class="shelf" aria-label="实机录像与试玩"><!--CARDS--></section>
+ <footer>点画面观看录像，点黄色按钮直接试玩。录像由浏览器按操作脚本回放，画面包含触点和操作提示。<br>每款都能离线打开。进度保存在当前浏览器，请保留单文件版和视频的相对位置。</footer>
+</main>
+<dialog aria-labelledby="name" closedby="any">
+ <div class="inside">
+  <header class="panel-head"><h2 id="name"></h2><form method="dialog"><button autofocus>关闭</button></form></header>
+  <video playsinline controls preload="none" width="432" height="800"></video>
+  <div class="panel">
+   <p id="about"></p>
+   <ol class="chapters" aria-label="跳到片段"></ol>
+   <p role="status" class="feedback"></p>
+   <a class="play"></a>
+   <div class="tools"><a id="home">进入游戏</a><a id="free">自由造桥</a><a id="movie">打开视频</a></div>
+  </div>
+ </div>
+</dialog>
+<script>
+'use strict'
+const games=/*GAMES*/
+const find=s=>document.querySelector(s)
+const player=find('video'),modal=find('dialog'),list=find('.chapters'),launch=find('.play'),notice=find('.feedback')
+let game,active=-1,version=0
+const clock=t=>String(Math.floor(t/60)).padStart(2,'0')+':'+String(Math.floor(t)%60).padStart(2,'0')
+const tab=(article,scene)=>article.entry+'?'+(typeof scene==='number'?'level='+scene:scene)
+function locate(time){
+ let index=0
+ for(let i=1;i<game.chapters.length;i++)if(game.chapters[i][0]<=time+.015)index=i
+ if(active===index)return
+ active=index
+ for(const [n,b] of [...list.querySelectorAll('button')].entries()){
+   if(n===index)b.setAttribute('aria-current','true')
+   else b.removeAttribute('aria-current')
+ }
+ const level=game.chapters[index][3]
+ launch.href=tab(game,level)
+ launch.textContent=typeof level==='number'?'试玩第 '+level+(game.id==='15'?' 夜':' 关')+' ↗':level==='mode=campaign'?'回到营地 ↗':'试玩无尽第 '+level.split('=')[1]+' 局 ↗'
+}
+function play(){
+ const session=version
+ player.play().catch(err=>{
+   if(modal.open&&version===session&&err.name!=='AbortError')
+     notice.textContent='请点画面中的播放键，或直接打开视频。'
+ })
+}
+function openFilm(card){
+ version++
+ game=games[+card.dataset.game]
+ active=-1
+ notice.textContent=''
+ find('#name').textContent=game.title
+ find('#about').textContent=game.tag
+ find('#home').href=tab(game,'mode=campaign')
+ find('#free').hidden=game.id!=='01'
+ if(game.id==='01')find('#free').href=tab(game,'build=1')
+ find('#movie').href=game.film
+ player.setAttribute('aria-label',game.title+'实机录像')
+ player.poster=card.querySelector('img').src
+ const text=document.createElement('track')
+ text.kind='captions';text.label='中文提示';text.srclang='zh';text.src=game.captions
+ player.replaceChildren(text)
+ player.src=game.film
+ list.replaceChildren()
+ for(const [t,name] of game.chapters){
+   const row=document.createElement('li'),button=document.createElement('button'),stamp=document.createElement('time')
+   stamp.textContent=clock(t);stamp.dateTime='PT'+t+'S'
+   button.type='button'
+   button.append(stamp,name)
+   button.addEventListener('click',()=>{player.currentTime=t;locate(t);play()})
+   row.append(button);list.append(row)
+ }
+ locate(0)
+ modal.showModal()
+ modal.scrollTop=0
+ find('.panel').scrollTop=0
+ play()
+}
+for(const b of document.querySelectorAll('[data-show]'))b.addEventListener('click',()=>openFilm(b.closest('article')))
+player.addEventListener('timeupdate',()=>{if(modal.open)locate(player.currentTime)})
+player.addEventListener('error',()=>{if(modal.open)notice.textContent='找不到影片，请把对应的 MP4 放回本页所在的目录。'})
+modal.addEventListener('close',()=>{
+ if(modal.open)return
+ version++
+ player.pause()
+ player.removeAttribute('src')
+ player.replaceChildren()
+ player.load()
+})
+</script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+{
+  "name":"seven-arcade-studio",
+  "private":true,
+  "type":"module",
+  "scripts":{"sync":"node sync.mjs", "test":"node tests/check.mjs"},
+  "devDependencies":{"three":"0.175.0","planck":"1.5.0","esbuild":"0.25.12","playwright":"1.57.0","axe-core":"4.11.0"}
+}

@@ -1,0 +1,12 @@
+.DS_Store
+node_modules/
+.work/
+*.log
+.env
+.env.*
+
+# Local recording masters and generated downloads. Pages has its own release tree.
+/output/*.mp4
+/output/*.zip
+/output/单文件版/
+/output/实机与试玩.html
