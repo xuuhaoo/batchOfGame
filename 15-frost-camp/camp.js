@@ -62,23 +62,30 @@ const FrostJourney=(()=>{
     return {
       rank:s.rank,heat:s.heat,thaw:s.thaw,wood:s.hero.load,position:[s.hero.x,s.hero.y],stored:!!s.stored,
       buildings,trees,stock:numbers(s.stock),roster:names.slice(-24),
+      town:numbers(s.town),damageFlags:numbers(s.damageFlags),walls:numbers(s.walls),wallHp:numbers(s.wallHp),
+      gate:s.gate,gateHp:s.gateHp,gateOpen:s.gateOpen,
       residents:Math.min(max,count(s.residents)+(won?count(s.home):0))
     }
   }
   const worker=(s,g)=>({x:g.x,y:g.y,name:g.name,hidden:g.hidden,saved:g.saved,home:g.home,
     load:g.load,cooldown:g.cooldown,progress:g.progress,job:g.job,tree:s.trees.indexOf(g.tree)})
   function snapshot(s){
+    const r=s.raid
     return {level:s.level,...state(s,false),elapsed:s.elapsed,started:!!s.started,
       daily:numbers(s.daily),fed:s.fed,helped:s.helped,addedHeat:s.addedHeat,
       woodcut:s.woodcut,ember:s.ember,
+      raid:r&&{age:r.age,left:r.left,breaches:r.breaches,traps:[...r.traps],cooldown:{...r.cooldown},
+        enemies:r.enemies.map(e=>({...e})),guards:r.guards.map(g=>({...g}))},
       weather:s.weather,windDistance:s.windDistance,snowfall:s.snowfall,
       guests:s.guests.map(g=>worker(s,g)),crew:(s.crew||[]).map(g=>worker(s,g))}
   }
-  function flush(){
+  function flush(planned=false){
     if(!active||!active.s||active.ended||active.s.done)return
     const {s,replay}=active
-    if(!s.started)return
-    book[replay?'trial':'live']=snapshot(s)
+    const slot=replay?'trial':'live'
+    // 动身前也能派工与切换鼓风，刷新须恢复选择，但不能因此开始计时。
+    if(!s.started&&planned!==true)return
+    book[slot]=snapshot(s)
     latest=s.elapsed
     write()
   }
@@ -117,6 +124,19 @@ const FrostJourney=(()=>{
     s.hero.load=Math.min(100,count(a.wood,count(spec.wood)))
     if(Array.isArray(a.position))place(s.hero,...a.position)
     s.stock={...s.stock,...numbers(a.stock)}
+    s.stock.fish=Math.min(12,count(s.stock.fish))
+    s.stock.rations=count(s.stock.rations)
+    for(const id of Object.keys(s.town)){
+      s.town[id]=Math.min(2,count(a.town?.[id]))
+      if(!s.town[id]&&count(a.damageFlags?.[id]))s.damageFlags[id]=Math.min(2,a.damageFlags[id])
+    }
+    for(const side of Object.keys(s.walls)){
+      s.walls[side]=Math.min(3,count(a.walls?.[side]))
+      s.wallHp[side]=Math.min(40*s.walls[side],count(a.wallHp?.[side]))
+    }
+    s.gate=s.walls.south?Math.min(3,count(a.gate)):0
+    s.gateHp=Math.min(60*s.gate,count(a.gateHp))
+    s.gateOpen=s.gateHp>0&&a.gateOpen===true
     s.stored=!!a.stored
     s.daily={...s.daily}
     s.built={}
@@ -142,6 +162,20 @@ const FrostJourney=(()=>{
       s.windDistance=real(a.windDistance,0,-max,max)
       s.snowfall=real(a.snowfall)
       s.daily={...s.daily,...numbers(a.daily)}
+      const raid=a.raid
+      if(record(raid)&&Number.isFinite(raid.age)&&raid.age>=0&&raid.age<25&&
+         count(raid.breaches)===raid.breaches&&raid.breaches<=3&&record(raid.cooldown)&&
+         ['arrow','frost','cannon'].every(k=>Number.isFinite(raid.cooldown[k]))&&
+         Array.isArray(raid.guards)&&raid.guards.length<=2&&raid.guards.every(g=>g&&[g.x,g.y,g.cool].every(Number.isFinite))&&
+         Array.isArray(raid.traps)&&raid.traps.length===4&&raid.traps.every(Number.isFinite)&&
+         Array.isArray(raid.enemies)&&raid.enemies.length<=9&&
+         raid.enemies.every(e=>e&&Number.isInteger(e.lane)&&e.lane>=0&&e.lane<4&&
+           ['runner','raider','brute'].includes(e.kind)&&e.hp>=0&&e.hp<=e.max&&e.max>0&&
+           [e.hp,e.max,e.x,e.y,e.d,e.at,e.speed,e.ice,e.stagger,e.flash,e.swing,e.loot].every(Number.isFinite))&&
+         raid.left===raid.enemies.filter(e=>e.hp>0).length){
+        // 只还原战况，短暂的弹道和火花由下次命中重新生成。
+        s.raid={...raid,fx:[]}
+      }
       s.started=!!a.started
       for(const k of ['fed','helped','woodcut'])s[k]=count(a[k])
       for(const k of ['elapsed','ember','addedHeat'])s[k]=real(a[k])

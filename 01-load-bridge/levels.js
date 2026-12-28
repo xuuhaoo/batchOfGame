@@ -26,8 +26,11 @@ const bridgeLevels=(()=>{
   const start=bars.filter((b,j)=>settings.manual?false:(edit.length?!edit.includes(j):j<span))
   const scale=settings.scale||Math.min(54,292/span)
   const safety=settings.safety||.92
-  catalog.push({title,span,vehicles,tip,goal:fine,budget:fine+(settings.spare||Math.max(38,Math.ceil(fine*.35/5)*5)),safety,anchors,start,solution:bars,scale,
-    gap:settings.gap||1.82,mode:settings.mode||0,tools:settings.tools||['wood'],rows:settings.rows||[-2,2],blocked:settings.blocked||[],deckStrength:settings.deckStrength||1})
+  const site={title,span,vehicles,tip,goal:fine,budget:fine+(settings.spare||Math.max(38,Math.ceil(fine*.35/5)*5)),safety,anchors,start,solution:bars,scale,
+    gap:settings.gap||1.82,mode:settings.mode||0,tools:settings.tools||['wood'],rows:settings.rows||[-2,2],blocked:settings.blocked||[],deckStrength:settings.deckStrength||1}
+  if(settings.design)site.design=settings.design
+  if(settings.manual&&settings.design)site.steps=[[anchors[0],anchors[1],'deck'],...bars.slice(span)]
+  catalog.push(site)
  }
  level('最后一根梁',4,[5],'把底下两个亮点连起来，让两个三角架互相支撑。',{edit:[10],scale:55},({triangles})=>triangles(0,4))
  level('山谷快递',4,[7],'试试补上右半边的三角架，别忘了连接两个架子的底边。',{edit:[7,8,10]},({triangles})=>triangles(0,4))
@@ -62,19 +65,26 @@ const bridgeLevels=(()=>{
  // A construction order is expressed in gestures. In particular, an arch is
  // one gesture, even though its rib and spandrels have many individual members.
  const lower=(a,b,h)=>['foot',a,b,h],upper=(a,b,h)=>['crown',a,b,h]
- const pier=x=>['pier',x,x],brace=(x,y)=>['iron',x,y]
+ const pier=x=>['pier',x,x],brace=(x,y)=>['iron',x,y],stay=(x,y)=>['rope',x,y]
  function crossing(title,road,ground,vehicles,tip,mode,works,options={}){
    const span=road.length-1
    const site={title,span,road,ground,vehicles,tip,mode,blocked:[],deckStrength:1,
      gap:options.gap??1.94,safety:.92}
+   if(options.design)site.design=options.design
    const deck=x=>Truss.deck(site,x),foot=x=>Truss.floor(site,x)
    site.anchors=[deck(0),deck(span),...ground.map((_,x)=>foot(x)).filter(Boolean)]
-   const order=[[deck(0),deck(span),'deck'],...works.map(([type,a,b,h])=>{
-     if(type==='foot')return [foot(a),foot(b),'arch',h]
-     if(type==='crown')return [deck(a),deck(b),'arch',h]
-     return [foot(a),deck(b),type]
-   })]
-   const pieces=order.map(step=>Truss.pieces(site,step))
+   const order=[[deck(0),deck(span),'deck']],pieces=[Truss.pave(site)]
+   for(const [type,a,b,h] of works){
+     let step
+     if(type==='foot')step=[foot(a),foot(b),'arch',h]
+     else if(type==='crown')step=[deck(a),deck(b),'arch',h]
+     else if(type==='rope'){
+       // Snap the stay to the same quantized node as the arch's hanger.
+       const [joint]=pieces.flat().find(([p,,m])=>m==='post'&&p[0]===a)
+       step=[joint,deck(b),type]
+     }else step=[foot(a),deck(b),type]
+     order.push(step);pieces.push(Truss.pieces(site,step))
+   }
    // Keep references, including the arch metadata used to undo a whole rib.
    const ready=options.ready??1
    site.solution=pieces.flat()
@@ -128,6 +138,133 @@ const bridgeLevels=(()=>{
      [13,15,11],'两座山门各立一墩。岸边小拱连墩底，中间从两侧墩顶拉起 2.5 格高的大拱。',3,
      [pier(3),pier(9),lower(0,3,1.5),lower(9,12,1.5),upper(3,9,2.5)],{ready:0,gap:1.86,spare:.22})
  )
+ // Design studies. Each brief pairs a structural choice with an experiment
+ // the player can repeat using the same traffic on their own bridge.
+ level('折线下弦',8,[8.3,7.2,5.6],'下弦两端低一格，中央低两格。先用斜杆连成三角，再接通下弦。',{
+   mode:1,rows:[0,2],tools:['wood','iron'],spare:70,gap:1.87,
+   design:['变高度桁架','下弦是桥架底边。把跨中做深，能让上下弦隔得更远，用较小的弦杆轴力抵抗相同的弯矩。','试把中间两点抬高一格。比较下弦的受力和总造价。']
+ },({add})=>{
+   for(const x of [1,3,5,7]){
+     const tip=[x,x===1||x===7?1:2]
+     add([x-1,0],tip,'iron');add(tip,[x+1,0],'iron');add(tip,[x,0])
+     if(x>1)add([x-2,x===3?1:2],tip,'iron')
+   }
+ })
+ level('港口净空',8,[5,7,6],'桥下要通航。用钢梁接起两格高的上弦，斜腹杆向跨中下倾。',{
+   mode:0,rows:[-2,0],tools:['deck','wood','iron'],manual:true,spare:60,
+   design:['普拉特桁架','斜腹杆从上弦向跨中下倾，竖向荷载下常以受拉为主。车队移动时，部分腹杆也可能改变受力方向。','试着反转中间一根斜腹杆的方向。点梁查看拉压状态，再比较峰值。']
+ },({add})=>{
+   for(let x=1;x<8;x++){
+     add([x,0],[x,-2])
+     if(x>1)add([x-1,-2],[x,-2],'iron')
+     if(x!==4)add([x,-2],[x+(x<4?1:-1),0],'iron')
+   }
+   add([0,0],[1,-2],'iron');add([8,0],[7,-2],'iron')
+ })
+ level('错跨车站',10,[9.2,10.1,8.3],'左边四格搭上弦，右边六格架下弦。两组桁架都要接到第四格的方钉。',{
+   mode:2,extra:[[4,0]],tools:['deck','wood','iron'],manual:true,spare:65,gap:1.78,
+   design:['不等跨布置','中间支点把十格长桥分为四格和六格。两边车数、跨度都不同，长跨通常更需要桁高。','把长跨改成一格高，短跨保持原状，找出先到极限的构件。']
+ },({triangles})=>{triangles(0,4,-1,'iron','iron');triangles(4,10,2,'iron','iron')})
+ level('孤峰索塔',10,[15.2,12.7,10.1],'中央塔顶向左右各拉三根索。靠岸的路点再由两座矮塔分担。',{
+   mode:3,extra:[[0,-2],[5,-3],[5,0],[10,-2]],rows:[-3,0],tools:['deck','rope','iron'],manual:true,spare:35,
+   design:['斜拉索的角度','同样的索力，越陡的索提供的竖向分力越大。远端拉索偏平，靠岸加一座矮塔可以缩短拉索。','试把岸边的短索改接中央塔顶。比较费用，观察最吃力的索移到了哪里。']
+ },({add})=>{
+   for(const side of [-1,1]){
+     for(let i=1;i<=3;i++)add([5,-3],[5+i*side,0],'rope')
+     for(let i=1;i<=2;i++)add([5+5*side,-2],[5+(5-i)*side,0],'rope')
+   }
+ })
+ level('南北双塔',10,[10.4,12.5,11.4],'两塔各拉六根索，跨中三个路点都由两侧共同拉住。',{
+   mode:1,extra:[[0,-3],[10,-3]],rows:[-3,0],tools:['deck','rope','iron'],manual:true,spare:25,gap:1.7,
+   design:['交叠索区','两座塔各自拉住靠岸桥段。把两侧索区向跨中延伸，让桥面节点同时受两侧斜索牵引。','拿掉跨中交叠区最外侧的一根索。检查其余拉索是否还能接手这部分荷载。']
+ },({add})=>{
+   for(let x=1;x<=6;x++){add([0,-3],[x,0],'rope');add([10,-3],[10-x,0],'rope')}
+ })
+ level('风口换梁',10,[9.7,11.5,8],'左边用高塔牵索，右边用低桁架。索和桁架都连向第五格的支点。',{
+   mode:0,extra:[[0,-3],[5,-3],[5,0]],rows:[-3,2],tools:['deck','iron','rope','wood'],manual:true,spare:40,gap:1.75,
+   design:['拉索与压杆','钢索松弛时不能推回桥面，受压构件则需要足够的刚度。两种桥型共用支点时，要分别检查两侧。','在右半跨找一根受压斜杆，改用钢索。留意车辆刚驶入右跨时的桥面。']
+ },({add})=>{
+   for(let x=1;x<=3;x++){add([0,-3],[x,0],'rope');add([5,-3],[5-x,0],'rope')}
+   for(const x of [6,7,8,9]){
+     add([x,0],[x,1],x===9?'iron':'wood')
+     if(x>6)add([x-1,1],[x,1],'iron')
+   }
+   for(const x of [5,7])add([x,0],[x+1,1],'iron')
+   add([7,1],[8,0],'iron')
+   for(const x of [6,8,9])add([x,1],[x+1,0],'iron')
+ })
+ level('雾海联桥',12,[12.6,11.6,10.5],'两侧四格用钢梁构成桁架。中央两座高塔各拉两索，合托跨中。',{
+   mode:2,extra:[[4,0],[4,-3],[8,0],[8,-3]],rows:[-3,2],tools:['deck','iron','rope','wood'],manual:true,spare:50,
+   design:['主桥与引桥','深水区难以落墩。把塔放在主跨两端，岸边用较短的引桥连接，分别安排两侧的传力路径。','把一侧引桥的两根竖杆换成钢梁。多花的钱能否降低整座桥的最大受力？']
+ },({triangles,add})=>{
+   triangles(0,4,1,'iron','iron');triangles(8,12,1,'iron','iron')
+   for(const x of [5,6]){add([4,-3],[x,0],'rope');add([8,-3],[12-x,0],'rope')}
+ })
+ catalog.push(
+   crossing('扇形墩帽',
+     [0,.125,.25,.5,.625,.625,.5,.25,.125,0,-.125],[2,null,2.5,null,null,3,null,null,2.5,null,2],
+     [17.4,13.9,16.2],'第 2、5、8 格立墩。每个墩底都向左右各一格拉出钢梁。',0,
+     [pier(2),pier(5),pier(8),brace(2,1),brace(2,3),brace(5,4),brace(5,6),brace(8,7),brace(8,9)],
+     {ready:0,gap:1.75,spare:.12,tools:['iron','pier'],
+       design:['斜撑与传力','墩顶只能直接托住一个路点。用钢梁从墩底斜撑附近路面，能给车轮多一条向下传力的路径。','拆下中墩左侧的斜撑，观察重车跨过两座墩之间时，哪段路面最吃力。']}),
+   crossing('三孔船闸',
+     [0,-.125,-.25,-.375,-.375,-.25,0,.25,.375,.375,.25,.125,0],[2,null,null,null,2.5,null,null,null,3,null,null,null,2],
+     [11.3,13.7,9.7],'两座墩之间留出航道。三道拱都从路面起，外侧拱高 1.5 格，中跨高 2 格。',1,
+     [pier(4),pier(8),upper(0,4,1.5),upper(4,8,2),upper(8,12,1.5)],
+     {ready:0,gap:1.71,spare:.11,
+       design:['下承式拱桥','车道靠近拱脚，桥面由上方拱肋通过吊杆拉住。车队过桥时，吊杆把局部轮载送到拱肋。','沿原拱脚重画中跨，逐档降低拱高。哪一档仍能保住安全星？']}),
+   crossing('峡湾吊索',
+     [0,-.125,-.25,-.5,-.75,-.875,-1,-1,-.875,-.625,-.375,-.25,-.125],[2,null,2,null,null,null,null,null,null,null,2,null,2],
+     [8.6,7.1,7.9],'第 2、10 格立墩，墩顶间画 2.5 格高的拱。从拱顶向两侧路点牵索。',2,
+     [pier(2),pier(10),brace(2,1),brace(10,11),upper(2,10,2.5),stay(6,4),stay(6,8)],
+     {ready:0,gap:1.83,spare:.11,
+       design:['拱顶斜吊索','竖直吊杆把荷载交给对应位置的拱肋。加上斜吊索，就能把部分车重分到更远的拱顶。','对比只有竖吊杆和加装斜索的试车。查看斜索受拉时，拱肋的峰值有没有降低。']}),
+   crossing('石脊双门',
+     [0,.125,.375,.625,.75,.875,1,1,.875,.625,.375,.25],[2.5,null,null,null,3,null,null,null,null,3.5,null,3],
+     [15.5,13.7,14.6],'左侧用下方两座石拱串联，右岸两格用斜撑。高墩左右都加钢梁。',3,
+     [pier(4),pier(9),lower(0,4,1.5),lower(4,9,1.5),brace(9,10),brace(4,3),brace(4,5)],
+     {ready:0,gap:1.72,spare:.1,
+       design:['上承式拱桥','路面在拱肋上方，短柱通常受压。斜撑和拱柱可以同时分担同一个路点的荷载。','保留右岸斜撑，试着拆掉中间两根斜撑。比较省下的造价和峰值变化。']}),
+   crossing('雪岭长弓',
+     [0,0,-.125,-.375,-.625,-.875,-1,-1,-.875,-.625,-.5,-.5,-.625],[2,2.5,null,null,null,null,null,null,null,null,null,2,2],
+     [5.3,4.7,4.1],'两座墩向岸边各撑出一格。中间十格用高 3 格的上拱，再从拱顶牵两条索。',2,
+     [pier(1),pier(11),upper(1,11,3),stay(6,3),stay(6,9)],
+     {ready:0,gap:1.78,spare:.09,
+       design:['大跨与矢跨比','拱的矢高除以水平跨度就是矢跨比。十格主跨抬高三格，矢跨比为 0.3。形状变化也会改变吊杆长度和造价。','先不装斜索。分别试 2 格和 3 格高的拱，比较用料和受力，再决定是否加索。']}),
+   crossing('四汊潮口',
+     [0,.125,.125,0,-.125,-.25,-.375,-.375,-.25,0,.25,.375,.5],[2,null,null,2.5,null,null,2,null,null,2.5,null,null,3],
+     [23.1,19.6,22],'第 3、6、9 格立墩。四跨从左到右依次用下拱、上拱、上拱、下拱。',0,
+     [pier(3),pier(6),pier(9),lower(0,3,1.5),upper(3,6,1),upper(6,9,1.5),lower(9,12,1.5)],
+     {ready:0,gap:1.68,spare:.085,
+       design:['连续多孔布置','连续路面跨过三座墩时，多辆车会同时压在不同的孔上。车最重的时刻，未必就是构件最吃力的时刻。','打开试车记录的车距对照，比较同一批车密集过桥和逐辆通过时的最高轮载。']}),
+   crossing('双翼隧口',
+     [0,-.125,-.375,-.625,-.75,-.75,-.625,-.375,-.125,0,0,.125,.25],[2,null,2,null,null,null,2.5,null,null,null,2.5,null,2.5],
+     [13.9,12.4,13.2],'两端引桥斜撑。中间两道上拱各高 2 格，从拱顶向各自两侧加索。',1,
+     [pier(2),pier(6),pier(10),brace(2,1),brace(10,11),upper(2,6,2),upper(6,10,2),
+       stay(4,3),stay(4,5),stay(8,7),stay(8,9)],
+     {ready:0,gap:1.75,spare:.075,
+       design:['双跨偏载','两孔形状相似，车队却先后进入左右跨。只给一边加索，会改变两边的刚度分布。','先只加左侧斜索，记下最吃力构件的位置。两侧都加索后，再看关键构件有没有换到引桥。']}),
+   crossing('断崖接力',
+     [0,.125,.375,.625,.875,1,1,.875,.625,.375,.125,-.125,-.25],[2,null,2.5,null,null,3,null,null,null,null,2,null,2],
+     [19,16,14],'第 2、5、10 格立墩。短跨从岩基起拱，长跨从墩顶起拱，两端引桥都需斜撑。',3,
+     [pier(2),pier(5),pier(10),brace(2,1),brace(10,11),lower(2,5,1.5),upper(5,10,2.5),brace(5,4),brace(5,6)],
+     {ready:0,gap:1.67,spare:.065,
+       design:['刚度过渡','一侧拱脚在岩基，另一侧在墩顶。共用一座墩时，两边把荷载传入地基的路径不同。','对比只在长跨一侧加斜撑和两侧都加的方案。留意共用桥墩的轴力和弯曲。']}),
+   crossing('冰河弦月',
+     [0,-.125,-.375,-.5,-.625,-.5,-.25,0,.25,.375,.375,.25,.125],[2,null,null,2,null,null,null,null,null,3,null,null,2.5],
+     [12.7,13.5,11.9],'两侧拱从岩基起，中跨从墩顶拉起 2.5 格的拱。从中央拱顶向两侧牵索，墩底斜撑边跨。',2,
+     [pier(3),pier(9),lower(0,3,1.5),lower(9,12,1.5),upper(3,9,2.5),brace(3,2),brace(9,10),
+       stay(6,4),stay(6,8)],
+     {ready:0,gap:1.66,spare:.055,
+       design:['组合桥的冗余','增设传力路径能让构件分担荷载，但刚度变化也会把压力引向其他部位。需要复测整桥。','拿掉一根斜索，再试拆一根钢梁。比较哪一笔节省的造价更多，哪一笔更影响安全星。']}),
+   crossing('群峰总验收',
+     [0,-.125,-.25,-.5,-.625,-.625,-.5,-.25,0,.25,.375,.375,.25],[2,null,2.5,null,null,null,2,null,null,null,3,null,2.5],
+     [19.6,16.7,17.6],'两端用 1 格高的小拱。中央双拱各高 2 格，左右斜索拉住内侧路点，钢梁撑住外侧路点。',3,
+     [pier(2),pier(6),pier(10),lower(0,2,1),lower(10,12,1),upper(2,6,2),upper(6,10,2),
+       stay(4,5),stay(8,7),brace(2,3),brace(10,9)],
+     {ready:0,gap:1.65,spare:.035,
+       design:['限额设计','把预算分给四孔桥的拱、墩、索和斜撑。传力路径要完整，也要把材料留给最吃力的构件。','保住两颗额外星，再挑战少用一根钢梁或钢索。用同样的车队复测，比较每次节省的造价。']})
+ )
  // Heaviest truck in the first continuous stream, in tonnes. These values
  // were tested with the complete queue, including the vehicles already on
  // the approach as the quota truck leaves. Keep single-run masses separate.
@@ -136,7 +273,11 @@ const bridgeLevels=(()=>{
    8,12.5,9,14,12.5,          // 6–10
    10,12.5,12,15,15.2,        // 11–15
    10,7,9.5,18,19,            // 16–20
-   12.5,23.5,16.5             // 21–23
+   12.5,23.5,16.5,            // 21–23
+   7,7,10.5,15.2,12.5,        // 24–28
+   11.5,13,17.4,12.5,8,       // 29–33
+   15.8,5.3,23.1,13.9,          // 34–37
+   21.2,13.5,19.2             // 38–40
  ]
  catalog.forEach((l,i)=>{l.flowScale=peakTonnes[i]/Math.max(...l.vehicles)})
  // Smooth the ends of the approach before rounding to eighths. Rejecting

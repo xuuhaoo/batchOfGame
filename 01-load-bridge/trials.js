@@ -43,6 +43,13 @@ const Trials=(()=>{
    .readback{background:transparent;font-size:15px;color:#12507b;margin:10px auto 0;padding:0 9px;min-height:38px;text-decoration:underline;text-underline-offset:4px}
    .readback::before{content:'↗';font-weight:900}
    .readback:focus-visible{outline-color:#0a5a7d}
+   #design p{text-align:left;margin:8px 0;line-height:1.5}
+   #design .brief{background:#e1f3f2;border-radius:12px;padding:10px;color:#144f54}
+   #design b{color:#00625b}
+   #design .target{display:flex;justify-content:space-evenly;border-block:1px solid #cbdfe8;padding-block:8px;color:#164c70;font-size:14px}
+   #design select{font:inherit;font-size:14px;color:#17354e;background:#e3f0f6;border-radius:12px;border:1px solid #b6cfdb;width:100%;min-height:42px;padding-inline:8px;margin-top:8px}
+   #design svg{display:block;width:100%;height:auto;margin-top:6px;border-radius:12px;background:#112e46}
+   #design .caption{text-align:center;color:#455b6d;font-size:13px}
  `
  document.head.append(style)
  // Answers a different question from switching to the level's single convoy.
@@ -144,7 +151,12 @@ const Trials=(()=>{
      const peak=!r.critical||s.peak>r.peak
      if(peak)r.peak=s.peak
      r.last=snapshot(s)
-     if(peak)r.critical=r.last
+     if(peak){
+       r.critical=r.last
+       // Retain just the peak frame. Extra pressure after qualification
+       // must not change the design lesson's measured load distribution.
+       if(l.design&&!r.grade)r.profile={ratios:s.ratios,stresses:s.stresses,frame:r.last}
+     }
      if(++frame%interval===0||s.failure||!r.series.length)r.series.push(r.last)
      if(r.series.length>579){
        // Keep a peak from each pair. The grade moment, final frame and
@@ -260,13 +272,51 @@ ${axial}${bend}`.trim()
      for(const b of sheet.querySelectorAll('[data-trial]'))b.onclick=()=>select(+b.dataset.trial)
      select(0)
    }
+   function design(api){
+     const [topic,principle,experiment]=l.design
+     const sheet=api.showOptions(topic,`<div id="design">
+       <div class="target"><span>桥长 ${l.span} 格</span><span>目标价 ${l.goal}</span><span>安全星 ≤ ${percent(l.safety)}</span></div>
+       <p>${principle}</p>
+       <p class="brief"><b>动手试一试　</b>${experiment}</p>
+       ${results.length?`<select aria-label="选择试车查看拉压图" data-focus>${results.map((r,j)=>
+         `<option value="${j}">第 ${r.number} 次 · ${r.traffic?'连续':'单轮'} · ${r.complete?'达标':r.reason} · 造价 ${r.cost}</option>`).join('')}</select>
+         <svg viewBox="0 0 320 150" role="img" aria-label="峰值帧的构件拉压图"></svg><p class="caption" role="status"></p>`:
+         '<p class="caption">试车后回到这里，查看自己搭的桥在峰值时哪些杆受拉、哪些杆受压。</p>'}
+       <div class="rows"><button class="key primary" data-cmd="close">返回</button></div>
+     </div>`)
+     if(!results.length)return
+     const select=sheet.querySelector('#design select')
+     function plot(){
+       const r=results[select.value],{ratios,stresses,frame}=r.profile
+       const ys=[...r.bars.flatMap(([a,b])=>[a[1],b[1]]),...l.anchors.map(p=>p[1])]
+       const low=Math.min(...ys),high=Math.max(...ys),scale=Math.min(288/l.span,88/Math.max(1,high-low))
+       const X=x=>160+(x-l.span/2)*scale,Y=y=>71+(y-(low+high)/2)*scale
+       const color=i=>Math.abs(stresses[i])<.001?'#abc2d1':stresses[i]>0?'#53ddff':'#ff9c58'
+       const i=frame.i,critical=r.bars[i]
+       const pin=critical?`<circle cx="${X((critical[0][0]+critical[1][0])/2)}" cy="${Y((critical[0][1]+critical[1][1])/2)}" r="8" fill="none" stroke="#ffeb77" stroke-width="2"/>`:''
+       sheet.querySelector('#design svg').innerHTML=
+         r.bars.map(([a,b],j)=>`<path d="M${X(a[0])} ${Y(a[1])} L${X(b[0])} ${Y(b[1])}" stroke="${color(j)}" stroke-width="${2+Math.min(1,ratios[j])*4}" stroke-linecap="round"/>`).join('')+
+         l.anchors.map(([x,y])=>`<rect x="${X(x)-3}" y="${Y(y)-3}" width="6" height="6" fill="#fff" rx="1"/>`).join('')+
+         frame.trucks.map(([x])=>`<path d="M${X(x)-4} ${Y(Truss.road(l,x))-13} h8 l-4 7 Z" fill="#fff"/>`).join('')+pin+
+         '<g font-size="12" font-weight="700" text-anchor="middle"><text x="61" y="138" fill="#53ddff">蓝色受拉</text><text x="160" y="138" fill="#ff9c58">橙色受压</text><text x="259" y="138" fill="#ffeb77">黄圈最吃力</text></g>'
+       const member=critical?Truss.materials[critical[2]].name+(Math.abs(frame.stress)<.001?'轴力近零':frame.stress>0?'受拉':'受压'):'未受载'
+       sheet.querySelector('#design .caption').textContent=`${r.grade?'验收':'本次'}峰值 ${round(frame.p*100)}% · ${member} · ${frame.t.toFixed(2)} 秒\n线越粗，承载占用越高。白色箭头标出车位。`
+     }
+     select.onchange=plot
+     plot()
+   }
    function resultOptions(sheet,api){
      if(!results.length)return
      const b=document.createElement('button');b.type='button';b.className='readback';b.dataset.trials=''
      b.textContent='回看车流与受力';b.onclick=()=>show(api)
      sheet.insertBefore(b,sheet.querySelector('.quiet'))
+     if(l.design){
+       const lesson=document.createElement('button')
+       lesson.type='button';lesson.className='readback';lesson.textContent='设计课 · 拉压图'
+       lesson.onclick=()=>design(api);b.after(lesson)
+     }
    }
-   return {begin,sample,certify,end,chart,show,resultOptions,results,get live(){return current}}
+   return {begin,sample,certify,end,chart,show,design,resultOptions,results,get live(){return current}}
  }
  return {book}
 })()

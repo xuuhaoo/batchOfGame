@@ -3,23 +3,30 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#164169">
-<title>雪原守夜人 · 雪地生存</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23164169'/%3E%3Cpath d='M24 16L49 32 24 48Z' fill='%2354bceb'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="./style.css">
-<script defer src="./arcade.js"></script>
-<script defer src="./three.js"></script>
-<script defer src="./powder.js"></script>
-<script defer src="./mini3d.js"></script>
-<script defer src="./camp.js"></script>
-<script defer src="./levels.js"></script>
-<script defer src="./game.js"></script>
+<meta name="theme-color" content="#24211c">
+<title>长冬炉城 · 雪城经营</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2324211c'/%3E%3Cpath d='M24 16L49 32 24 48Z' fill='%23bd9451'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="./style.css?v=f16bdb2d">
+<link rel="stylesheet" href="./winter.css?v=83fbe5b6">
+<script defer src="./arcade.js?v=9438f595"></script>
+<script defer src="./three.js?v=cca54e24"></script>
+<script defer src="./powder.js?v=35b3dc9c"></script>
+<script defer src="./mini3d.js?v=568a6ba3"></script>
+<script defer src="./camp.js?v=6c319a93"></script>
+<script defer src="./defense.js?v=2ae202cd"></script>
+<script defer src="./fishing.js?v=fce55fba"></script>
+<script defer src="./town.js?v=a85830fe"></script>
+<script defer src="./levels.js?v=5ab59e06"></script>
+<script defer src="./game.js?v=4b4c2db7"></script>
 </head>
-<body style="--theme:#54bceb;--ink:#164169" data-id="15">
+<body style="--theme:#bd9451;--ink:#24211c" data-id="15">
 <main id="stage">
-<h1 class="sr">雪原守夜人</h1>
+<template id="art-town"><img decoding="async" alt="" src="./assets/town.webp?v=3a5fca86"></template>
+<template id="art-valley"><img decoding="async" alt="" src="./assets/valley.webp?v=c13bc1d5"></template>
+<template id="art-camp"><img decoding="async" alt="" src="./assets/camp.webp?v=76cfeefa"></template>
+<h1 class="sr">长冬炉城</h1>
 <canvas id="scene" aria-hidden="true"></canvas>
-<canvas id="board" aria-label="雪地生存操作区" tabindex="0" aria-describedby="instructions">请使用支持 Canvas 的浏览器。</canvas>
+<canvas id="board" aria-label="雪城经营操作区" tabindex="0" aria-describedby="instructions">请使用支持 Canvas 的浏览器。</canvas>
 <p id="instructions" class="sr"></p>
 <header><button id="levels" class="round" aria-label="选择关卡"></button>
 <div id="status"><span id="round"></span><strong id="name"></strong></div>

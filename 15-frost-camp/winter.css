@@ -1,0 +1,112 @@
+/* 长冬炉城。保留通用舞台的尺寸、缩放与指针坐标，仅在本作启用。 */
+:root{
+  --gold:#ddbb7a;--light:#fff0cd;--edge-dark:#120f0a;--edge-gold:#ab864e;
+  --grain:repeating-linear-gradient(174deg,#d9c59209 0 1px,#0d09060d 2px,transparent 4px 7px);
+  --iron:var(--grain),linear-gradient(128deg,#343f43,#1b2429 42%,#10181e 76%,#283135);
+  --timber:var(--grain),repeating-linear-gradient(1deg,#83704411 0 2px,transparent 3px 6px),linear-gradient(#473727,#261f18 66%,#1a1510);
+  --trim:inset 0 0 0 1px #000b,inset 0 0 0 2px #ead3a629,inset 0 2px 3px #fff2,0 1px 2px #000a;
+}
+body{
+  background:#141a1d radial-gradient(ellipse at 50% 32%,#52636a,#293334 52%,#101518 100%);
+  font:600 16px/1.42 'Songti SC','STSong','Noto Serif CJK SC','SimSun',serif;
+  color:var(--light);--navy:#372b1e;
+}
+body:before{background:linear-gradient(90deg,#0a1117a8,#13202b2b 50%,#0a111793),linear-gradient(0deg,#111718ad,transparent 75%),var(--valley,none) center center/cover;mask-image:none}
+#stage{background:#242827;border-radius:0;outline:1px solid #b59259;box-shadow:0 0 0 3px #100e0a,0 0 0 4px #7a603f,0 7px 38px #000d,0 14px 90px #0008}
+#scene{filter:saturate(.57) contrast(1.03)}
+button,button.round,button.key,.sides #toolbar .key{border-radius:1px;transition:filter .1s}
+button:active{transform:none;filter:brightness(.83)}
+button:focus-visible,a:focus-visible,canvas:focus-visible{outline:2px solid #f8ce75;outline-offset:-4px;box-shadow:0 0 0 1px #413524}
+@media (hover:hover){button:hover:not(:disabled){filter:brightness(1.19)}}
+header,#toolbar{
+  left:0;right:0;gap:5px;background:var(--timber);border:1px solid #211a12;
+  border-block-color:#ae8449;box-shadow:inset 0 0 0 2px #17120e,inset 0 0 0 3px #c1a17061,0 3px 8px #0005
+}
+header{padding:7px 9px;top:0;height:62px;gap:6px}
+.round,.key,.key.blue,.key.green,.key.primary,dialog .levelset button,.past,#works [data-work],#city .duty button{
+  background:var(--iron);border:1px solid #a48a59;box-shadow:var(--trim);color:#f5deb3;
+  font-weight:700;text-shadow:0 1px 2px #000;letter-spacing:.04em
+}
+.round{width:44px;height:44px;color:var(--gold)}
+.round svg,.key svg{height:22px;width:22px;stroke-width:1.65}
+#status{flex:1;min-height:43px;max-width:none;border-radius:0;padding:3px 5px;justify-content:center;gap:10px;background:#0d0d0a4d;border:0;border-block:1px solid #6b5538;box-shadow:inset 0 1px 7px #0b070566;color:#ffe8b2;text-shadow:0 1px 2px #000}
+#round{background:linear-gradient(90deg,#4b110f,#7e2d21 50%,#4b110f);border:1px solid #95683d;line-height:28px;color:#ffe3a1;padding:0 8px;border-radius:0;font-size:15px;box-shadow:var(--trim);font-weight:700}
+#name{letter-spacing:.11em;font-size:18px}
+#status.assist:after{color:#cecbac}
+#toolbar{bottom:0;height:82px;padding:11px 10px 12px;gap:6px;align-items:stretch;box-shadow:inset 0 0 0 2px #110e0a,inset 0 0 0 3px #c6a0628c,0 -3px 12px #0005}
+#toolbar .key{min-height:52px;padding:0 12px;min-width:47px;font-size:16px}
+#toolbar .key.small{padding:0 9px;min-width:54px}
+#toolbar .key.primary{font-size:17px}
+.key.blue{background:var(--grain),linear-gradient(#345260,#182f3b);color:#f1e7cb}
+.key.green{background:var(--grain),linear-gradient(#48503d,#202e22);color:#f6e5bd}
+.key.primary,#city .duty button[aria-pressed=true],.key[aria-pressed=true]{
+  background:var(--grain),radial-gradient(ellipse at 50% 0,#963e28,#5f221c 77%,#411514);
+  color:#ffebbc;border-color:#d0a859;box-shadow:var(--trim),inset 0 0 6px #10060182
+}
+#toolbar .key.primary:before,#toolbar .key.primary:after{
+  position:absolute;content:'';width:4px;height:4px;top:5px;background:#edc780;border:1px solid #68461e;transform:rotate(45deg)}
+#toolbar .key.primary:before{left:6px}#toolbar .key.primary:after{right:6px}
+.sides #toolbar{height:auto;padding:8px 5px}
+.sides header{height:56px;padding:6px 8px;top:0}
+.sides #toolbar .key{width:100%;padding:0 3px;font-size:14px;min-height:42px}
+#toast{background:var(--iron);border-radius:0;color:#ffe7b7;box-shadow:var(--trim),0 5px 18px #0005;border:1px solid var(--gold);font-weight:700}
+dialog,dialog.lose{
+  width:min(385px,94vw);padding:21px 17px;border:3px double #ad8547;border-radius:2px;
+  background:radial-gradient(ellipse at 47% 42%,#fbf1d200 55%,#77491828),var(--grain),linear-gradient(115deg,#dcc397,#f1e0b9 40%,#e3cda1);
+  box-shadow:0 0 0 2px #22170f,0 0 0 4px #90714a,0 0 0 6px #17130e,0 9px 52px #0e0c0bb3,inset 0 0 12px #74492066;
+}
+dialog::backdrop,dialog.win::backdrop,dialog.lose::backdrop{background:#0c1217aa;backdrop-filter:blur(1.7px)}
+dialog h2{font-size:25px;font-weight:800;letter-spacing:.14em;color:#422b16}
+dialog h2:before,dialog h2:after{content:'◆';display:inline-block;font-size:11px;color:#8b592f;vertical-align:middle;margin:0 9px;letter-spacing:0}
+dialog p,dialog .quiet,dialog .line,dialog .camp-note,.camp-log p,.camp-log summary{color:#503b25}
+dialog p{font-weight:600}
+dialog .line{color:#6a4728}
+dialog .help,dialog .best,.camp-log,.camp-log span,#challenge-form input,dialog .levelset button,.past{border-radius:0}
+dialog .help,dialog .best,.camp-log{border:1px solid #a68b5a;color:#3f2c1a;background:#fef4cf61;box-shadow:inset 0 0 6px #99653626}
+dialog .best{color:#673420;background:#be904136}
+.camp-log summary::marker{color:#773c24}
+.camp-log[open] summary{border-color:#a68b5a}
+.camp-log span{background:#d7b67765;color:#4a2b14}
+#challenge-form input{border:1px solid #80623e;color:#322313;background:#fbefcb}
+dialog .levelset button{font:700 21px Georgia,serif;border:1px solid #926f43;gap:4px}
+dialog .levelset button.current{outline:2px solid #7f3118;outline-offset:1px}
+dialog .levelset button.done{background:var(--timber);box-shadow:var(--trim)}
+dialog .stars{color:#918165}
+dialog .stars span{color:#e2ab44;-webkit-text-stroke:.6px #874c22;text-shadow:0 2px #5c371d}
+#sheet.options{width:min(412px,94vw);padding:15px}
+#sheet.options h2{margin:2px 0 12px;font-size:23px}
+#city{text-align:left;font-size:14px;line-height:1.4}
+#city .sky{position:relative;overflow:hidden;color:#fbeacd;background:var(--iron);border:2px double #82613b;padding:10px 14px 8px}
+#city .sky strong{font-size:18px;color:#ffe2a2}
+#city .sky small{display:block;margin:3px 0 10px;color:#e4ddd0;font-size:12px}
+#city .track{position:relative;background:#786c58;height:10px;border:1px solid #060c10}
+#city .track i{position:absolute;height:100%;background:repeating-linear-gradient(-55deg,#c5d2d8 0 4px,#809aab 4px 7px)}
+#city .track b{position:absolute;top:-4px;width:3px;height:16px;margin-left:-2px;background:#eab457;box-shadow:0 0 0 1px #633c25}
+#city .axis,#city h3,#city .duty,#city .wish{display:flex;align-items:center;justify-content:space-between;gap:5px}
+#city .axis{font-size:11px;color:#ede1ca;margin-top:6px}
+#city h3{margin:12px 1px 6px;font-size:16px}
+#city h3 span{font-size:12px;color:#624428}
+#city .duty{margin-top:6px;white-space:nowrap}
+#city .duty strong{font-size:14px}
+#city .duty div{display:flex;gap:2px;width:74%}
+#city .duty button{flex:1;min-height:39px;min-width:0;font-size:14px;background:#ead8ad;color:#49301e;text-shadow:none;box-shadow:inset 0 0 5px #82512050}
+#city .duty button[aria-pressed=true]{background:var(--iron);text-shadow:0 1px 2px #000}
+#city .duty [data-slot=boost][data-value="1"][aria-pressed=true]{background:#75261c}
+#city p{font-size:13px;margin:6px 1px;line-height:1.55}
+#city .orders{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#city .orders button{display:flex;flex-direction:column;align-items:flex-start;gap:1px;background:#fbf0c963;border:1px solid #a28a57;min-height:49px;padding:5px 10px;font-size:13px}
+#city .orders b{color:#75371b;font-weight:700;font-size:12px}
+#city .orders button:enabled:after{content:'›';position:absolute;right:9px;top:7px;font-size:24px;color:#865323}
+#city .wish{margin:10px 0 0;padding:8px 10px;background:#b4873e38;border-block:1px solid #bc985a;color:#552d13;font-size:13px}
+#city .wish small{display:block;font-size:12px;color:#6a4018}
+#city .wish b{white-space:nowrap}
+#city .rows{margin:13px 0 4px}
+#works .part{display:flex;align-items:center;gap:5px;padding:7px 0;border-bottom:1px solid #ac8e62}
+#works .part strong{flex:1;text-align:left;font-size:15px;color:#3c2e1d}
+#works [data-focus]{outline:2px solid #7b351b;outline-offset:1px}
+#works small{font-size:12px;color:#6c4727}
+#works [data-work]{font-size:14px;padding:0 9px}
+#works .part [data-work]:nth-child(3){background:var(--timber)}
+#works p{font-size:14px;text-align:left}
+#works .rows{justify-content:space-between}
+@media(max-width:350px),(max-height:470px){#sheet.options{padding:10px}dialog h2:before,dialog h2:after{margin:0 4px}#works [data-work]{font-size:13px;padding:0 5px}#city .duty button{font-size:13px}}

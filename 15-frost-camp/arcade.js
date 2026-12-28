@@ -314,14 +314,7 @@ const Game=(()=>{
     row(btn('close','继续游戏','primary','play'))+
     row(btn('list','选关','','levels'),btn('retry','重来','','restart'))+
     row(btn('sound',storage.mute?'音效关':'音效开','',storage.mute?'mute':'sound'),assist)+(endlessNo()?row(btn('next','换一局','','next'),btn('infinite','挑一局')):'')+home())
-  round.pauseOptions?.(sheet)
-  if(typeof Humans!=='undefined'&&Humans.gallery&&$('scene').getContext('webgl2')){
-    const entry=document.createElement('div')
-    entry.className='rows'
-    entry.innerHTML=btn('cast','角色图鉴','','levels')+
-      (typeof Armory!=='undefined'&&typeof Weapons!=='undefined'?btn('armory','武器试射','blue','bolt'):'')
-    sheet.insertBefore(entry,sheet.querySelector('.quiet'))
-  }
+  round.pauseOptions?.(sheet,btn)
  }
  function result(){
    if(!ending)return
@@ -363,8 +356,6 @@ const Game=(()=>{
     case 'recover':{sheet.close();ending=null;speed=1;previous=0;fx.length=0;round.recover();break}
     case 'retryhint':if(cfg.assist&&!storage.assist){storage.assist=true;load(level,true);toast('已开启'+cfg.assist+'，可在暂停页关闭',2.5)}else{load(level,true);hint()}break
     case 'next':load(nextIndex());break
-    case 'cast':Humans.gallery();break
-    case 'armory':Armory.open(sfx,round.gunKey?.());break
     case 'continue':load(challengeIndex(storage.challenge||1));break
     case 'infinite':endlessList();break
     case 'list':list();break
@@ -377,7 +368,7 @@ const Game=(()=>{
   }
  }
  function back(){load(suspended?.i??storage.current??0)}
- const api={toast,burst,notice,sfx,actions,hint,keys,icon,reduced,
+ const api={toast,burst,notice,sfx,actions,hint,keys,icon,reduced,draw,
   get time(){return now},get assisted(){return !!storage.assist},get helped(){return helped},get losses(){return losses},
   get level(){return level},get endless(){return endlessNo()},get spec(){return spec},get speed(){return speed},get scene(){return $('scene')},
   build(){if(cfg.builder)load(-1)},back,lesson(){if(cfg.builder)load(cfg.builder.lesson)},
@@ -482,7 +473,6 @@ const Game=(()=>{
     window.lab={cfg,api,load,get spec(){return spec},get run(){return round},get end(){return ending},get sheet(){return sheet.className},
      advance(n=1,render=true){for(let j=0;j<n;j++)tick(1/60);if(render)draw()},draw}
   }
-  if(typeof Humans!=='undefined'&&Humans.ready)Humans.ready.then(()=>{if(!sheet.open)draw()})
   if(!test||query.has('live'))requestAnimationFrame(loop)
  }
  return {start}

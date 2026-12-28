@@ -2,8 +2,10 @@
 
 // 地面投影的纵深在屏幕上缩短了 32%。移动、碰撞和寻路都用实际地面距离。
 const FrostCamp = (() => {
-  const {clamp, mix, PI, tau, rng, dot, line, path, rect, oval, txt, grad, rad, bar, ring, star} = Art
+  const {clamp, mix, PI, tau, rng, dot, line, path, rect, oval, grad, rad, bar, ring, star} = Art
+  const {text:txt,frame:badge}=FrostView
   const DEPTH = .68
+  const {river,inRiver,bridgeAt,bridges}=FrostMap
   const worldDistance = (a, b) => Math.hypot(a.x-b.x, (a.y-b.y)/DEPTH)
   const makePoint = (x, y) => ({x, y})
   const sq = n => n*n
@@ -21,7 +23,7 @@ const FrostCamp = (() => {
   const cap=s=>[6,8,9,10][Math.min(3,s.built.mill||0)]
   const perSwing=s=>[1,2,2,3][Math.min(3,s.built.mill||0)]
   const displayHeat=s=>s.heat>0?Math.max(1,Math.floor(s.heat)):0
-  const fuelGain=s=>19+Math.min(5,s.rank)
+  const fuelGain=s=>19+Math.min(5,s.rank)+4*s.town.kiln
   const boilCost=s=>s.rank<5?Math.min(cap(s),[0,4,6,7,8][s.rank]):0
   const stationCost=(s,b)=>Math.min(cap(s),8,b.cost+b.level)
   const stationMax=(s,b)=>Math.max(maxLevels[b.type],s.spec.facilities?.[b.type]||0,s.spec.start?.buildings?.[b.type]||0)
@@ -35,7 +37,7 @@ const FrostCamp = (() => {
     job==='guest'?rescueCost(s,n):job==='upgrade'?boilCost(s):job==='feed'?1:0
   const backupLimit=s=>s.assisted?6:3.5
   const poses=[
-    ['蓝衣守夜人','点松树就会出发，走近后自动挥斧'],
+    ['城镇伐木人','点松树就会出发，走近后自动挥斧'],
     ['踏雪前进','冰面抓地力低，雪橇能帮你长途快运'],
     ['蓄力劈柴','建工坊每斧收两根，升到三级可收三根'],
     ['满载而归','背得越重，起步和刹车越慢'],
@@ -51,7 +53,7 @@ const FrostCamp = (() => {
     const air=s.spec.temp-9*s.weather
     const k=s.spec.loss/(55-s.spec.temp)
     const insulation=[0,1,.8,.7,.62,.56][Math.min(s.rank,5)] * hutLoss(s.built.hut)
-    return k*(s.heat-air)*(1+s.weather*.65)*insulation*(s.assisted?.6:1)
+    return k*(s.heat-air)*(1+s.weather*.65)*insulation*(s.assisted?.6:1)*(s.daily.boost?1.4:1)*(s.elapsed>=35&&s.daily.fedUntil<=s.elapsed?1.15:1)
   }
   const nearest=(a,list)=>list.reduce((best,n)=>!best || worldDistance(a,n)<worldDistance(a,best)?n:best,null)
   const screen=(s,x,y)=>({x:(x-s.camera.x)*s.camera.zoom+216,y:(y-s.camera.y)*s.camera.zoom+400})
@@ -63,25 +65,21 @@ const FrostCamp = (() => {
   const fullHeight=s=>s.bounds.bottom-s.bounds.top
   function cameraStep(s,dt=0) {
     const c=s.camera,p=s.hero,b=s.bounds
-    const zoom=s.map?Math.min(1,390/(fullWidth(s)+20),426/(fullHeight(s)+30)):1
-    // 临近地图边缘时为角色身体、背包和旅人标签预留空间。
-    let tx=clamp(p.x,b.left+203,b.right-203)-Math.max(0,40+b.left-p.x)+Math.max(0,p.x-b.right+40)
-    let ty=clamp(p.y-130,b.top+222,b.bottom-278)-Math.max(0,104+b.top-p.y)+Math.max(0,p.y-b.bottom+32)
+    // 开局尽量收齐营地，扩城后跟随角色。地图边缘的小地块保持居中，避免反向夹取。
+    const zoom=s.map?Math.min(.60,390/(fullWidth(s)+20),426/(fullHeight(s)+30)):
+      clamp(382/(fullWidth(s)+20),.62,.72)
+    const side=Math.min(fullWidth(s)/2,190/zoom),half=Math.min(fullHeight(s)/2,213/zoom)
+    let tx=clamp(p.x,b.left+side,b.right-side)
+    let ty=clamp(p.y-76/zoom,b.top+half,b.bottom-half)-20
     if(s.map){
       tx=(b.left+b.right)/2
       ty=(b.top+b.bottom)/2-4/zoom
     }else if(s.panel){
-      // 远程查看设施时，把所选建筑放进上半屏。关闭后再回到角色身边。
       tx=clamp(s.panel.x,b.left+122,b.right-122)
-      ty=clamp(s.panel.y+72,b.top+118,b.bottom-65)
+      ty=clamp(s.panel.y+80/zoom,b.top+118,b.bottom-65)
     }else if(!s.started&&!s.journey.resumed){
-      const g=s.guests.find(n=>frozen(n)&&n.frontier)
-      if(g&&Math.abs(g.x-tx)<=235&&g.y-ty>=-238&&g.y-ty<=234){
-        tx=clamp(tx,g.x-175,g.x+175)
-        tx=clamp(tx,b.left+165,b.right-165)
-        // 半身刚好被抬头栏遮住时，开场稍微上移，先让玩家看见求救者。
-        ty=clamp(Math.min(ty,g.y+170),b.top+118,b.bottom-246)
-      }
+      tx=s.fire.x-8
+      ty=s.fire.y-21
     }
     // 从世界缩回全图时插值取景宽度，使远方的地块也平滑进入屏幕。
     const k=dt&&!s.reduced?1-Math.exp(-dt*(s.map?14:9.5)):1
@@ -94,7 +92,7 @@ const FrostCamp = (() => {
   }
   function updateThaw(s,dt) {
     // 土层有热惯性。添柴后暖圈先扩大，停火后靠蓄热稍缓回冻，风雪会加强散热。
-    const fuel=clamp(s.heat/93,0,1)
+    const fuel=clamp(s.heat/93*(s.daily.boost?1.18:1),0,1)
     const equilibrium=clamp((fuel*(1+.036*(s.rank-1))-.014)*(.99-.26*s.weather),0,1)
     const tau=equilibrium>s.thaw?1.28:2.83/(1+.68*s.weather)
     s.thaw=clamp(mix(s.thaw,equilibrium,1-Math.exp(-dt/tau)),0,1)
@@ -142,6 +140,7 @@ const FrostCamp = (() => {
     for(const t of s.trees) fixed.push({x:t.x,y:t.y,r:t.left?20:12})
     for(const b of s.sites) if(b.ready) fixed.push({x:b.x,y:b.y,r:37})
     fixed.bounds=s.bounds
+    fixed.bridges=bridges(s.bounds).filter(x=>x>s.bounds.left+3&&x<s.bounds.right-3)
     s.blocks=fixed
     return fixed
   }
@@ -151,6 +150,13 @@ const FrostCamp = (() => {
       const box=blocks.bounds
       p.x=clamp(p.x,box.left+3,box.right-3)
       p.y=clamp(p.y,box.top+2,box.bottom-3)
+      if(inRiver(p)){
+        const bridge=bridgeAt(p.x)
+        const bank=p.y<(river.north+river.south)/2?river.north:river.south
+        const rail=bridge+Math.sign(p.x-bridge)*river.half
+        if(rail>=box.left+3&&rail<=box.right-3&&Math.abs(p.x-rail)<Math.abs(p.y-bank)/DEPTH)p.x=rail
+        else p.y=bank
+      }
       for(const b of blocks) {
         const dx=p.x-b.x, dz=(p.y-b.y)/DEPTH, l=Math.hypot(dx,dz)
         if(l < b.r) {
@@ -168,6 +174,15 @@ const FrostCamp = (() => {
     projectOut(end, blocks)
     function clear(u,v) {
       const dx=v.x-u.x, dz=(v.y-u.y)/DEPTH
+      // A segment may enter and leave the water band only through the
+      // same bridge. Checking both clipped endpoints rules out corner cuts.
+      if(Math.min(u.y,v.y)<river.south&&Math.max(u.y,v.y)>river.north){
+        const dy=v.y-u.y
+        const x1=dy?u.x+dx*clamp((river.north-u.y)/dy,0,1):u.x
+        const x2=dy?u.x+dx*clamp((river.south-u.y)/dy,0,1):v.x
+        const bridge=bridgeAt(x1)
+        if(Math.max(Math.abs(x1-bridge),Math.abs(x2-bridge))>river.half+.01)return false
+      }
       const l=sq(dx)+sq(dz) || 1
       return blocks.every(b=>{
         const x=b.x-u.x,z=(b.y-u.y)/DEPTH
@@ -177,6 +192,10 @@ const FrostCamp = (() => {
     }
     if(clear(a,end))return [end]
     const points=[a,end]
+    for(const x of blocks.bridges)for(const y of [river.north-7,river.south+7]){
+      const entrance=makePoint(x,y)
+      if(clear(entrance,entrance))points.push(entrance)
+    }
     for(const b of blocks) for(let i=0;i<8;i++){
       const r=b.r*1.11, angle=i*PI/4
       const p=makePoint(b.x+Math.cos(angle)*r,b.y+Math.sin(angle)*r*DEPTH)
@@ -292,7 +311,7 @@ const FrostCamp = (() => {
     const q=screen(s,n.x,n.y)
     const x=d=>clamp(q.x,4+d,428-d)
     if(n.kind==='guest'){
-      const y=q.y<252?q.y+38:q.y-66
+      const y=q.y<232?q.y+38:q.y-51
       return {x:x(35),y:clamp(y,191,622),w:35,h:14}
     }
     if(n.kind==='tree'){
@@ -302,7 +321,7 @@ const FrostCamp = (() => {
       if(!n.ready)return {x:x(34),y:clamp(q.y-7,200,651),w:34,h:22}
       const dy=hero.y-n.y
       const near=dy>0&&dy<89&&Math.abs(hero.x-n.x)<75
-      const y=near?q.y-(n.type==='mill'?117:101):q.y+19
+      const y=near?q.y-(n.type==='mill'?117:101)*s.camera.zoom:q.y+16
       return {x:x(45),y:clamp(y,193,663),w:45,h:13}
     }
     if(n.kind==='fire'){
@@ -325,7 +344,7 @@ const FrostCamp = (() => {
       }
       if(projected.x>=0&&projected.x<=432&&projected.y>152&&projected.y<679){
         const anchor=labelAnchor(s,n)
-        if(Math.abs(anchor.x-x)<anchor.w&&Math.abs(anchor.y-y)<anchor.h)return n
+        if(!tree&&Math.abs(anchor.x-x)<anchor.w&&Math.abs(anchor.y-y)<anchor.h)return n
       }
       const w=fire?64:guest?38:tree?42:49
       const top=fire?122:guest?86:tree&&n.left?84:n.ready?82:36
@@ -357,6 +376,13 @@ const FrostCamp = (() => {
     add('归营',s.home,s.guests.length,nearest(s.hero,s.guests.filter(frozen)),'guest')
     if(spec.hold)add('守夜',s.elapsed,spec.hold,s.fire,'hold')
     return out
+  }
+
+  function commission(s) {
+    const [name,stat,target,deadline]=s.spec.commission
+    const n=Math.min(target,s.daily[stat]??s[stat])
+    const late=deadline!=null&&s.elapsed>deadline+1e-6&&!s.daily.fulfilled
+    return {name,target,deadline,n,late}
   }
 
   function nextMove(s) {
@@ -455,8 +481,14 @@ const FrostCamp = (() => {
         frontier:!!spec.frontier&&spec.frontier[0]===x&&spec.frontier[1]===y
       })),
       sites:spec.build.map(([x,y,type,cost])=>({kind:'site',x,y,type,cost,level:0,ready:false,work:0,birth:0})),
-      built:{},crew:[],roster:[],residents:0,stock:{sled:0,soup:0,light:0,reserve:0},
+      built:{},crew:[],roster:[],residents:0,stock:{sled:0,soup:0,light:0,reserve:0,fish:0,rations:0},
+      area:'camp',town:Object.fromEntries(FrostTown.plots.map(p=>[p.id,0])),damageFlags:{},raid:null,
+      walls:{north:0,west:0,east:0,south:0},wallHp:{north:0,west:0,east:0,south:0},
+      gate:0,gateHp:0,gateOpen:false,
+      get fishLimit(){return 4+4*this.town.cellar},
       daily:{mill:0,hut:0,beacon:0,store:0,grace:0,rewarded:false,crewLogs:0,
+        caught:0,fedUntil:0,breaches:0,waves:0,waveStart:0,saw:0,repairs:0,
+        shift0:0,shift1:0,boost:false,timber:0,meals:0,sledRescue:0,soupRescue:0,litHome:0,fulfilled:false,
         freeMill:0,freeHut:0,freeStore:0,freeBeacon:0},
       elapsed:0,weather:0,windDistance:0,snowfall:0,storm:false,next:null,remaining:0,
       started:false,done:false,rank:1,heat:spec.heat,thaw:clamp(spec.heat/90,0,1),ember:0,
@@ -524,7 +556,7 @@ const FrostCamp = (() => {
     }
     for(let i=0;i<Math.min(s.residents,2);i++){
       const name=s.roster[s.roster.length-i-1]||['阿芒','冬青'][i]
-      const g={...actor(s.fire.x+(i?-67:67),s.fire.y+24),kind:'guest',name,id:3-i,
+      const g={...actor(s.fire.x+(i?-67:67),s.fire.y+24),kind:'guest',name,id:3-i,slot:'shift'+i,
         home:true,saved:true,resident:true,job:'collect',cooldown:i*.65}
       assignCamp(g)
       if(journey?.resumeCrew?.(s,g,i))continueShift(g)
@@ -535,6 +567,8 @@ const FrostCamp = (() => {
     const view=FrostView.make(api,s)
     s.canPreview=view.webgl
     const hud=makeHud(s,api)
+    const town=FrostTown.create(s,api,cap,travel)
+    let fishing=null
     const random=rng(level+1090)
     let press=null, hover=null, lastActions='', firstFoot=0, footSign=-1, manual=false
     const held=(...codes)=>codes.some(k=>api.keys.has(k))
@@ -561,14 +595,44 @@ const FrostCamp = (() => {
       press=null
       refreshActions()
     }
+    function travel(area){
+      if(s.done||s.album)return
+      const collect=area==='wood'
+      s.area=collect?'camp':area
+      if(s.area==='town'&&s.raid)s.started=true
+      s.map=false
+      s.panel=null
+      press=hover=null
+      manual=false
+      if(s.area==='lake')fishing=FrostFishing.create(s,api)
+      else fishing=null
+      cameraStep(s)
+      refreshActions()
+      if(collect){
+        const tree=nearest(p,s.trees.filter(activeTree))
+        if(tree)order(tree)
+        else message('林木正在生长，稍等片刻')
+      }
+    }
     function refreshActions() {
       if(s.album)return
       const n=s.panel
-      const key=[s.map,n?.type,n?.level,s.rank,s.heat<30,p.load,cap(s)].join('/')
+      const key=s.area==='camp'?[s.map,n?.type,n?.level,s.rank,s.heat<30,p.load,cap(s)].join('/'):
+        [s.area,!!s.raid,s.stock.rations+s.stock.fish>0].join('/')
       if(key===lastActions)return
       lastActions=key
       const toolbar=[]
-      if(n) {
+      if(s.area!=='camp'){
+        const lake=s.area==='lake'
+        toolbar.push(
+          {id:'camp',name:'返回营地 (X)',label:'回营',cls:'small',run:()=>travel('camp')},
+          {id:lake?'town':'lake',name:lake?'外城防守 (T)':'冬河捕鱼 (L)',label:lake?(s.raid?'遇袭':'外城'):'捕鱼',cls:'blue small',run:()=>travel(lake?'town':'lake')},
+          {id:'eat',name:'消耗口粮或鲜鱼开饭',label:'开饭',cls:'small '+(s.stock.rations+s.stock.fish?'green':''),run:town.eat},
+          !lake&&{id:'walls',name:'修建围墙、城门或抢修 (G)',label:'工事',cls:'small',run:()=>town.fortify()},
+          lake?{id:'cast',name:'抛竿或收线 (空格)',label:'抛竿 / 收线',cls:'primary small',run:()=>{s.started=true;fishing.key('Space')}}:
+            {id:'wave',name:'迎战下一波',label:s.raid?'守城中':'迎战',cls:'primary small',run:town.muster}
+        )
+      }else if(n) {
         const canRaise=n.level<stationMax(s,n),price=servicePrice(s,n.type)
         toolbar.push(
           {id:'back',name:'返回营地 (X)',label:'返回',cls:'small',run:()=>openPanel(null)},
@@ -615,6 +679,7 @@ const FrostCamp = (() => {
       if(inView(q,-30))api.burst(q.x,q.y,colors,count,power)
     }
     function hint() {
+      if(s.area!=='camp')return api.toast(s.area==='town'?'点地块建造，点工事修墙，点击敌人协防':'点鱼群抛竿，咬钩后指针到绿区再按一次')
       s.help=5
       s.flag=0
       s.quiet=0
@@ -665,14 +730,111 @@ const FrostCamp = (() => {
       if(!press?.drag)api.sfx('tap',1,.55)
     }
 
+    function cityHall(){
+      const daily=s.daily,goal=commission(s),jobs=tasks(s)
+      const roles=['守炉','备料','伙房']
+      const until=Math.ceil(Math.max(spec.par,s.elapsed,...spec.storm.map(([a,d])=>a+d)))
+      const weather=s.storm?'暴雪还剩 '+Math.ceil(s.remaining)+' 秒':s.next?'暴雪前 '+Math.ceil(s.next)+' 秒':'暂无暴雪'
+      const percent=v=>Math.min(100,v*100/until)+'%'
+      const progress=goal.late?'已过时限':daily.fulfilled?'已达成':goal.n+' / '+goal.target
+      const choices=(slot,labels)=>labels.map((label,i)=>
+        '<button data-slot="'+slot+'" data-value="'+i+'" aria-pressed="'+(Number(daily[slot])===i)+'"'+
+        (i===2&&!s.built.hut?' disabled':'')+'>'+label+'</button>').join('')
+      const targets=[]
+      const orders=jobs.map(q=>{
+        let {target:n,job}=q
+        if(n?.kind==='site'&&!n.ready)job='site'
+        if(!n&&job==='guest'&&s.guests.some(g=>!g.saved&&g.hidden)){
+          n=site(s,'beacon')
+          job=n.ready?'service':'site'
+        }
+        let label=q.done?'完成':job==='hold'?Math.ceil(q.goal-q.n)+' 秒':!n?'归途中':'前往'
+        const available=!q.done&&job!=='hold'&&n
+        if(available){
+          const cost=jobCost(s,n,job)
+          if(cost>p.load){
+            label='缺 '+(cost-p.load)+' 木 · 采集'
+            n=nearest(p,s.trees.filter(activeTree))
+            job='tree'
+            if(!n)label='等待松树'
+          }else if(job==='service')label=serviceShort[n.type]
+          else if(job==='guest')label='救'+n.name
+          else if(job==='site')label='建'+names[n.type]
+          else if(job==='raise')label='升级'
+        }
+        const amount=job==='hold'||q.goal>99?'':' '+Math.min(q.n,q.goal)+'/'+q.goal
+        return '<button data-order="'+(targets.push([n,job])-1)+'" '+(!available||!n?'disabled':'')+
+          '><span>'+q.name+amount+'</span><b>'+label+'</b></button>'
+      }).join('')
+      const sheet=api.showOptions('城务厅',`
+        <div id="city">
+          <div class="sky">
+            <strong>${spec.temp-(s.storm?9:0)}°C　${weather}</strong>
+            <small>炉温 ${displayHeat(s)}　<span id="rate"></span></small>
+            <div class="track">${spec.storm.map(([a,d])=>'<i style="left:'+percent(a)+';width:'+percent(d)+'"></i>').join('')}<b style="left:${percent(s.elapsed)}"></b></div>
+            <div class="axis"><span>0 秒</span><span>金线为当前时间${spec.storm.length?' · 斜纹为暴雪':''}</span><span>${until} 秒</span></div>
+          </div>
+          <h3>今夜值守 <span>${grade(s.residents+s.home)} 位居民 · 调度时暂停</span></h3>
+          <div class="duty"><strong>熔炉</strong><div>${choices('boost',['常温','鼓风'])}</div></div>
+          <p>鼓风让伐木快 35%、拾枝快 60%，散热增加 40%。</p>
+          ${s.crew.map(g=>'<div class="duty"><strong>'+g.name.replace(/[^\u3400-\u9fffA-Za-z0-9·]/gu,'').slice(0,4)+'</strong><div>'+choices(g.slot,roles)+'</div></div>').join('')}
+          <p>${s.crew.length?'每趟守炉补 2.5 热，备料送 1 木，伙房送 1 份汤。'+(s.built.hut?'满仓转为添炉。':'建好暖屋可用伙房。'):'救回第一位旅人，明晚就能安排他值守。'}</p>
+          <h3>过夜目标 <span>点目标出发</span></h3>
+          <div class="orders">${orders}</div>
+          <div class="wish"><div>委托 · ${goal.name}<small>${goal.deadline?'限时 '+goal.deadline+' 秒 · ':''}可选 · 过夜额外获得 1 木</small></div><b>${progress}</b></div>
+          <div class="rows"><button class="key primary" data-cmd="close">返回营地</button></div>
+        </div>`)
+      const city=sheet.querySelector('#city')
+      const rate=city.querySelector('#rate')
+      const showRate=()=>{rate.textContent=daily.grace>0?'余温保护中':'每秒散热 '+fireLoss(s).toFixed(1)}
+      showRate()
+      for(const btn of city.querySelectorAll('[data-slot]')){
+        btn.onclick=()=>{
+          const {slot,value}=btn.dataset
+          daily[slot]=slot==='boost'?value==='1':Number(value)
+          for(const sibling of btn.parentNode.children)sibling.setAttribute('aria-pressed',String(sibling===btn))
+          showRate()
+          journey?.flush(true)
+        }
+      }
+      for(const btn of city.querySelectorAll('[data-order]')){
+        btn.onclick=()=>{
+          const [node,job]=targets[Number(btn.dataset.order)]
+          city.querySelector('[data-cmd=close]').click()
+          order(node,job)
+        }
+      }
+    }
+
     function down(x,y) {
       if(s.album){press={x,y,turn:s.album.turn};return}
       if(s.panel){
         if(y<424||x>373&&y<484)openPanel(null)
         return
       }
-      if(y>63&&y<116&&x<179){order(s.fire,'return');return}
-      if(y>=116&&y<153){toggleMap();return}
+      if(y>63&&y<116&&x<179){
+        if(s.area!=='camp')travel('camp')
+        order(s.fire,'return')
+        return
+      }
+      if(s.area==='lake'){
+        if(y>=116&&y<=717){s.started=true;fishing.down(x,y)}
+        return
+      }
+      if(s.area==='town'){
+        if(y>=159&&y<=650){
+          if(town.down(x,y))press={x,y,repeat:.24}
+        }
+        return
+      }
+      if(y>=116&&y<156){
+        if(s.map)toggleMap()
+        else if(x<151)travel('town')
+        else if(x<284)travel('lake')
+        else cityHall()
+        return
+      }
+      if(!s.map&&y>=156&&y<186){cityHall();return}
       if(y<157||y>714)return
       if(s.map){
         const item=mapRow(s).find(q=>Math.abs(x-q.x)<=q.w*.54 && Math.abs(y-q.y)<21)
@@ -681,22 +843,26 @@ const FrostCamp = (() => {
         if(q){order(q.n);return}
         const node=pick(s,x,y)
         if(node)order(node,node.kind==='fire'?'return':null)
+        else if(y<625&&inRiver(ground(s,x,y)))travel('lake')
         else if(y<625)order({...ground(s,x,y),kind:'walk'})
         return
       }
       const pointer=direction(s)
       if(pointer&&Math.abs(x-pointer.x)<36&&Math.abs(y-pointer.y)<20){order(pointer.n,pointer.job);return}
       const hero=screen(s,p.x,p.y)
-      if(!s.started&&s.canPreview&&(Math.hypot(x-hero.x,y-hero.y+34)<29||Math.hypot(x-hero.x-32,y-hero.y+44)<17)){
+      if(!s.started&&s.canPreview&&(Math.hypot(x-hero.x,y-hero.y+19)<23)){
         press={x,y,portrait:true}
         return
       }
       if(y>=675){hint();return}
       press={x,y}
       const n=pick(s,x,y)
+      if(!n&&inRiver(ground(s,x,y)))return travel('lake')
       order(n||{kind:'walk',...ground(s,x,y)})
     }
     function move(x,y) {
+      if(s.area==='lake')return fishing.move(x,y)
+      if(s.area==='town'){if(press){press.x=x;press.y=y}return}
       if(s.album){
         if(press)s.album.turn=press.turn+(x-press.x)*.019
         return
@@ -710,6 +876,8 @@ const FrostCamp = (() => {
       }
     }
     function up(x,y) {
+      if(s.area==='lake')return fishing.up(x,y)
+      if(s.area==='town'){press=null;return}
       if(s.album){press=null;return}
       if(press?.portrait){api.sfx('tap');openPose();return}
       if(press?.drag&&!s.panel&&!s.map)order(pick(s,x,y)||{kind:'walk',...ground(s,x,y)})
@@ -722,6 +890,19 @@ const FrostCamp = (() => {
         if(code==='Enter')closePose()
         return
       }
+      if(code==='KeyT')return travel(s.area==='town'?'camp':'town')
+      if(code==='KeyL')return travel(s.area==='lake'?'camp':'lake')
+      if(s.area!=='camp'){
+        if(code==='KeyX')return travel('camp')
+        if(code==='KeyF'){travel('camp');return order(s.fire,'feed')}
+        if(s.area==='lake'){
+          if(code==='Space'||code==='Enter')s.started=true
+          return fishing.key(code)
+        }
+        if(code==='KeyG')town.fortify()
+        if(code==='Space')town.muster()
+        return
+      }
       if(code==='KeyM')return toggleMap()
       if(s.panel){
         if(code==='KeyX')openPanel(null)
@@ -729,6 +910,7 @@ const FrostCamp = (() => {
         if(code==='KeyB'||code==='Space'||code==='Enter')order(s.panel,'service')
         return
       }
+      if(code==='KeyN')return cityHall()
       if(code==='KeyV'&&!s.started&&s.canPreview&&!s.map)openPose()
       if(code==='KeyF')order(s.fire,'feed')
       if(code==='KeyE')order(s.fire,'upgrade')
@@ -774,7 +956,8 @@ const FrostCamp = (() => {
       assignCamp(n)
       follow(s,n,n.camp,'return')
       const serving=s.stock.soup>0
-      if(serving)s.stock.soup--
+      if(serving){s.stock.soup--;s.daily.soupRescue++}
+      if(s.stock.sled>0)s.daily.sledRescue++
       feedback(n,'谢谢你！','#fff')
       message(n.name+(serving?'喝了热汤，省下 1 木':'脱险了！正把木材送回营地'))
       scatter(n.x,n.y,'spray',9)
@@ -877,7 +1060,7 @@ const FrostCamp = (() => {
       p.busy=true
       const stroke=.49-Math.min(5,Math.max(0,(s.built.mill||0)-1))*.032
       const span=job==='tree'?stroke:job==='feed'?.22:job==='guest'?.53:.58
-      p.progress+=dt/span
+      p.progress+=dt*(job==='tree'&&s.daily.boost?1.35:1)/span
       if(p.progress<1)return
       p.progress=0
       if(job==='tree')return chop(n)
@@ -909,15 +1092,32 @@ const FrostCamp = (() => {
       if(g.job==='return') {
         const first=!g.home
         g.load=0
-        if(first){g.home=true;g.applause=1;s.home++}
+        if(first){
+          g.home=true;g.applause=1;s.home++
+          if(s.stock.light>0)s.daily.litHome++
+        }
         g.cooldown=1
-        warm(first?6:g.resident?2.5:4,g)
+        // 居民带回散枝时按当前岗位交付。仓满时改投熔炉，新救的旅人仍先回炉边。
+        const role=g.resident?s.daily[g.slot]:0
+        if(role===1&&p.load<cap(s)){
+          s.daily.timber++
+          p.load++
+          feedback(p,g.name+' 送木 +1','#fff0a0',15)
+          api.sfx('pop',1.14,.3)
+        }else if(role===2&&s.built.hut&&s.stock.soup<12){
+          s.daily.meals++
+          s.stock.soup++
+          if(p.goal?.job==='guest')p.goal.cost=rescueCost(s,p.goal.node)
+          site(s,'hut').work=1
+          feedback(s.fire,g.name+' 送汤 +1','#ffdf9c',15)
+          api.sfx('pop',1.36,.3)
+        }else warm(first?6:g.resident?2.5:4,g)
         shift(g)
       }else if(g.tree){
         // 常驻居民和新救伙伴从林间拾取散枝，不与玩家争抢松木。
         g.face=Math.atan2(g.tree.x-g.x,(g.tree.y-g.y)/DEPTH)
         g.busy=true
-        g.progress+=dt/(g.resident?8.8:6.6)
+        g.progress+=dt*(s.daily.boost?1.6:1)*(s.gateOpen&&s.gateHp?1.25:1)/(g.resident?8.8:6.6)
         if(g.progress<1)return
         g.load=1
         g.job='return'
@@ -1003,9 +1203,17 @@ const FrostCamp = (() => {
         api.fail('炉火熄灭了','坚持了 '+Math.floor(s.elapsed)+' 秒，已护送 '+s.home+' 人回营。\n'+reason+fix+'\n重试将回到本关起点，已通关营地保留。',.65)
         return
       }
-      if(s.home<spec.guest.length||s.rank<spec.rank||s.fed<(spec.feed||0)||
+      if(!s.daily.fulfilled){
+        const goal=commission(s)
+        if(!goal.late&&goal.n>=goal.target){
+          s.daily.fulfilled=true
+          message('委托达成 · 过夜多得 1 木',2)
+          api.sfx('power',1.23,.45)
+        }
+      }
+      if(s.raid||s.home<spec.guest.length||s.rank<spec.rank||s.fed<(spec.feed||0)||
          s.elapsed<(spec.hold||0)||s.heat<=0||s.sites.some(b=>!stationDone(s,b)||!jobDone(s,b)))return
-      const gift=s.daily.rewarded?0:(spec.reward?.wood||0)
+      const gift=s.daily.rewarded?0:(spec.reward?.wood||0)+Number(s.daily.fulfilled)
       const accepted=Math.min(gift,cap(s)-p.load)
       if(gift){
         s.daily.rewarded=true
@@ -1017,11 +1225,12 @@ const FrostCamp = (() => {
       const note=!heat?'结算炉温达到 50 可多得一星。':!speed?spec.par+' 秒内完成可再得一星。':'按时回营，炉火旺盛。'
       s.done=true
       journey?.win(s)
-      const labor=(s.home===1&&!s.crew.length?s.guests[0].name:'伙伴们')+'送柴 '+s.helped+' 次，增加 '+Math.round(s.addedHeat)+' 炉温。'
-      const reward=gift?'旅人赠 '+gift+' 木'+(accepted<gift?'，溢出补 '+(gift-accepted)*5+' 热':'')+'。':''
+      const labor='晨报 · 添炉 +'+Math.round(s.addedHeat)+' 热　备料 '+s.daily.timber+' 木　送汤 '+s.daily.meals+' 份\n'+
+        (s.daily.caught||s.daily.waves?'渔获 '+s.daily.caught+' 条 · 迎战 '+s.daily.waves+' 波 · '+s.daily.breaches+' 人闯入\n':'')
+      const reward=gift?(s.daily.fulfilled?'含委托奖励，共得 ':'旅人赠 ')+gift+' 木'+(accepted<gift?'，溢出补 '+(gift-accepted)*5+' 热':'')+'。':''
       const onward=reward+(s.journey.replay?'练习不会改动主线营地。':'下关继承营地、炉温和背包。')
       api.win(level===11?'雪原迎来黎明':'全员回营！','「'+spec.outro+'」\n'+labor+note+'\n'+onward,
-        stars,'营地 '+grade(s.home+s.residents)+' 人 · '+s.rank+' 级炉 · '+displayHeat(s)+' 炉温 · '+s.elapsed.toFixed(1)+' 秒',1.35)
+        stars,(s.daily.fulfilled?'委托完成 · ':'')+'营地 '+grade(s.home+s.residents)+' 人 · '+s.rank+' 级炉 · '+displayHeat(s)+' 炉温 · '+s.elapsed.toFixed(1)+' 秒',1.35)
     }
 
     function animate(dt) {
@@ -1074,12 +1283,18 @@ const FrostCamp = (() => {
       s.help=Math.max(0,s.help-dt)
       s.flag=Math.max(0,s.flag-dt)
       animate(dt)
-      advanceHero(dt)
+      if(s.area==='camp'||p.goal)advanceHero(dt)
+      if(fishing)fishing.step(dt)
+      if(s.area==='town'&&press&&(press.repeat-=dt)<=0){
+        press.repeat=.24
+        if(FrostDefense.hit(s,press.x,press.y))api.sfx('thud',.8,.4)
+      }
       cameraStep(s,dt)
       if(!s.started)return
       s.quiet+=dt
       s.elapsed+=dt
       forecast()
+      town.step(dt)
       for(const t of s.trees)if(!t.left) {
         t.growth=Math.max(0,t.growth-dt)
         if(t.growth<=0){t.left=t.initial;s.blocks=null}
@@ -1116,6 +1331,12 @@ const FrostCamp = (() => {
       active:()=>s.started&&!s.done,
       destroy:()=>view.dispose(),
       draw(c,t) {
+        if(s.area!=='camp'){
+          if(fishing)fishing.draw(c,t)
+          else town.draw(c,t)
+          hud(c,t)
+          return
+        }
         const next=nextMove(s)
         const guide=!s.done&&(s.help>0||(!s.started&&level===0)||(!p.goal&&(level===0||s.quiet>4)))
         const goal=s.panel||(guide?next[0]:p.goal?.node||hover)
@@ -1123,6 +1344,9 @@ const FrostCamp = (() => {
         hud(c,t,goal,guide,next[1])
       },
       inspect:()=>({
+        area:s.area,town:{...s.town},damageFlags:{...s.damageFlags},walls:{...s.walls},wallHp:{...s.wallHp},
+        gate:s.gate,gateHp:s.gateHp,gateOpen:s.gateOpen,fishLimit:s.fishLimit,raid:s.raid?{age:s.raid.age,left:s.raid.left,
+          enemies:s.raid.enemies.filter(e=>e.hp>0&&e.at<=s.raid.age).map(e=>({...e}))}:null,
         portrait:s.album?.pose??null,started:s.started,seconds:s.elapsed,rate:fireLoss(s),heat:s.heat,rank:s.rank,
         weather:s.weather,windDistance:s.windDistance,snowfall:s.snowfall,
         workers:s.crew.map(g=>[g.x,g.y,g.job,g.load,g.progress,g.cooldown]),
@@ -1139,37 +1363,31 @@ const FrostCamp = (() => {
     }
   }
   // 界面图形也采用本地绘制，避免不同平台的表情字体改变符号和布局。
-  function logIcon(c,x,y,k=1) {
-    c.save();c.translate(x,y);c.rotate(-.48);c.scale(k,k)
-    rect(c,-11,-6,22,12,4,'#a14e2d','#542c21',1.6)
-    rect(c,-10,-5,18,4,2,'#f6a548')
-    line(c,-5,2,2,2,'#e08d4b',1.2)
-    oval(c,8,0,5,6,'#ffcd78','#703619',1.6)
-    oval(c,8,0,2,3,null,'#c86937',1.1)
-    c.restore()
-  }
-
-  function heart(c,x,y,k=1) {
+  function logIcon(c,x,y,k=1){
     c.save();c.translate(x,y);c.scale(k,k)
-    c.beginPath();c.moveTo(0,9)
-    c.bezierCurveTo(-17,-1,-6,-14,0,-6)
-    c.bezierCurveTo(6,-14,17,-1,0,9)
-    Art.fill(c,'#ff5f78','#a12d51',1.5)
-    dot(c,-4,-4,1.6,'#fff')
+    for(const [u,v] of [[-3,3],[1,6],[1,0]]){
+      line(c,u-6,v,u+4,v-6,'#482f1b',6.5)
+      line(c,u-6,v,u+4,v-6,'#a57541',4.8)
+      line(c,u-6,v-1,u+4,v-7,'#deb57b',1.1)
+      dot(c,u-6,v,3,'#dbb275','#4d3018',.7);dot(c,u-6,v,1.2,'#976438')
+    }
     c.restore()
   }
-
-  function flame(c,x,y,k) {
+  function rescueMark(c,x,y,k=1){
     c.save();c.translate(x,y);c.scale(k,k)
-    c.beginPath();c.moveTo(-3,-18);c.bezierCurveTo(6,-15,11,-7,10,-2)
-    c.quadraticCurveTo(13,-4,13,-7);c.bezierCurveTo(25,14,0,24,-10,13)
-    c.quadraticCurveTo(-20,4,-10,-8);c.lineTo(-8,-2);c.quadraticCurveTo(-1,-8,-3,-18)
-    Art.fill(c,grad(c,-17,15,'#ffef78','#fe8426','#ff5529'),'#853127',1.6)
-    c.beginPath();c.moveTo(0,-5);c.bezierCurveTo(15,13,0,19,-4,13)
-    c.quadraticCurveTo(-9,7,0,-5);Art.fill(c,'#fff5a2')
+    line(c,-6,10,-6,-11,'#48331b',2.3)
+    path(c,[-5,-10,10,-8,6,-3,10,1,-5,0],'#8f2923','#edd197',1)
+    line(c,0,-7,0,-2,'#f9e1b3',1.4);line(c,-2,-5,2,-5,'#f9e1b3',1.4)
     c.restore()
   }
-
+  function flame(c,x,y,k){
+    c.save();c.translate(x,y);c.scale(k,k)
+    path(c,[-10,5,-12,-6,-5,-1,-4,-14,0,-18,1,-9,7,-3,10,-9,12,0,8,7,0,11],
+      grad(c,-17,11,'#ffe0a1','#d98a38','#8b351c'),'#55341c',1)
+    path(c,[-6,8,-4,-2,0,0,2,-7,6,3,5,8],'#fff0bd')
+    path(c,[-13,6,13,6,9,12,3,13,5,17,-5,17,-3,13,-9,12],'#896337','#deb976',1.4)
+    c.restore()
+  }
   function snow(c,x,y,size,col) {
     c.save();c.translate(x,y);c.scale(size/10,size/10)
     for(let i=0;i<6;i++){
@@ -1179,22 +1397,16 @@ const FrostCamp = (() => {
     c.restore()
   }
 
-  function pin(c,x,y,t,gold) {
-    c.save();c.translate(x,y+Math.sin(t*5)*3)
-    path(c,[-9,-9,0,-4,9,-9,9,-2,0,5,-9,-2],gold?'#ffe142':'#3ccfff',gold?'#84381c':'#214567',2.5)
-    line(c,-7,-8,0,-4,'#fff',1.7);line(c,7,-8,0,-4,'#fff',1.7)
-    c.restore()
+  function pin(c,x,y,t,gold){
+    c.save();c.translate(x,y+Math.sin(t*4)*2)
+    path(c,[-8,-7,8,-7,0,5],gold?'#deb454':'#d4d7c2','#47361f',1.8)
+    line(c,-6,-6,6,-6,'#ffedbc',1.1);c.restore()
   }
 
   function timer(c,x,y,k,col='#fff') {
     dot(c,x,y,k,null,col,1.7)
     line(c,x,y,x,y-k*.57,col,1.6)
     line(c,x,y,x+k*.44,y+1,col,1.6)
-  }
-
-  function badge(c,x,y,w,h,bg='#15354eec',stroke='#ffffffdb',r=10) {
-    rect(c,x-w/2,y-h/2+2,w,h,r,'#08245442')
-    rect(c,x-w/2,y-h/2,w,h,r,bg,stroke,1.4)
   }
 
   function makeHud(s,api) {
@@ -1204,115 +1416,91 @@ const FrostCamp = (() => {
     const flakes=Array.from({length:205},()=>({
       x:random()*600-60,y:random()*800,r:random()*1.65+.45,s:random()*30+16,w:random()*8
     }))
-    const col='#203e59'
+    const col='#3d3321'
     function top(c,t) {
-      const danger=s.heat<30
-      const cold=s.storm, soon=s.next!==null&&s.next<=6
-      badge(c,216,91,404,46,'#143757ed','#effaffdf',17)
-      flame(c,36,89,.9)
-      const heat=displayHeat(s)
-      txt(c,'炉温',59,82,13,'#ffeacf',null,'left')
-      txt(c,'回营',150,82,11,'#beddf4')
-      txt(c,heat,101,82,18,danger?'#ffbc92':'#fff',null,'left')
-      bar(c,57,94,114,12,s.heat/100,danger?'#ff5944':'#ffb52d','#0b2037')
-      line(c,92,95,92,104,'#ffffffa8',1.5)
-      star(c,114,100,4.5,'#fff3a5','#82461e',.9)
-      line(c,184,79,184,103,'#ffffff44',1)
-      logIcon(c,206,91,.99)
-      txt(c,p.load+' / '+cap(s),249,90,17)
-      line(c,283,79,283,103,'#ffffff44',1)
-      snow(c,305,90,11,cold?'#fff':'#8cdeff')
-      const centigrade=spec.temp-(cold?9:0)
-      txt(c,centigrade+'°C',351,81,15,cold?'#aee2ff':'#fff')
-      const forecast=cold?'暴雪 '+Math.ceil(s.remaining)+' 秒':s.next===null ? '风雪平静':Math.ceil(s.next)+' 秒后暴雪'
-      txt(c,forecast,357,99,12,soon?'#ffce67':'#bceaff',null,'center',92)
+      const danger=s.heat<30,cold=s.storm,soon=s.next!==null&&s.next<=6
+      const ink='#121716',gold='#dcba76',paper='#f8ead0'
+      badge(c,216,88,430,52,grad(c,62,114,'#34332b','#1b1e1b','#161918'),'#80643b')
+      flame(c,22,87,.79)
+      txt(c,'炉温',42,78,14,gold,null,'left')
+      txt(c,displayHeat(s),93,77,20,danger?'#ff8c64':paper)
+      txt(c,'回营',150,78,12,'#dbceb1')
+      rect(c,41,93,125,8,0,ink,'#765e38',.85)
+      rect(c,42,94,clamp(s.heat,0,100)*1.23,6,0,danger?'#c1482c':grad(c,94,100,'#ffcc70','#b87c30'))
+      for(const dx of [37,61])line(c,42+dx,93,42+dx,101,'#39281c',1)
+      for(const xx of [178,288]){
+        line(c,xx,68,xx,106,'#947341',.8);line(c,xx+1,68,xx+1,106,'#080d0e',1)
+      }
+      logIcon(c,200,88,1.17)
+      txt(c,'木材',245,77,13,gold)
+      txt(c,p.load+' / '+cap(s),245,96,16,paper)
+      snow(c,311,88,11,'#b6cbd4')
+      txt(c,(spec.temp-(cold?9:0))+'°C',369,77,17,cold?'#cadde5':paper)
+      const forecast=cold?'暴雪 '+Math.ceil(s.remaining)+' 秒':s.next===null?'风雪平静':Math.ceil(s.next)+' 秒后暴雪'
+      txt(c,forecast,369,96,12,soon?'#ffb17f':'#cec7b6',null,'center',96)
+      if(s.area!=='camp')return
       const all=tasks(s)
-      const pending=all.filter(x=>!x.done)
-      const sorted=all.length<=4?all:pending.concat(all.filter(x=>x.done))
+      const sorted=all.length<=4?all:all.filter(x=>!x.done).concat(all.filter(x=>x.done))
       const shown=sorted.slice(0,4)
       const progress=q=>q.job==='hold'?Math.max(0,Math.ceil(q.goal-q.n))+'秒':
         q.goal>99?(q.done?'已升级':'↑1级'):Math.min(q.n,q.goal)+'/'+q.goal
-      const width=304/shown.length
-      badge(c,166,134,304,28,'#fcfeffed','#fff',13)
+      if(!s.map){
+        const approaching=spec.raidAt&&!s.daily.waves&&s.elapsed<spec.raidAt?Math.ceil(spec.raidAt-s.elapsed):0
+        const warning=s.raid||approaching>0&&approaching<=6
+        const damaged=Object.keys(s.damageFlags).length
+        const fed=Math.ceil(s.daily.fedUntil-s.elapsed)
+        const hungry=s.elapsed>=35&&fed<=0
+        const rescue=s.daily.grace>0?'保温 '+Math.ceil(s.daily.grace)+' 秒':null
+        const role=s.journey.replay?'练习':s.journey.resumed&&!s.started?'续玩':'居民'
+        const nav=(x,w,label,detail,alert)=>{
+          badge(c,x,135,w,39,alert?grad(c,115,154,'#823726','#4f1712'):grad(c,115,154,'#394044','#1c2629'),'#92754b')
+          txt(c,label,x-w/2+36,134,16,paper,null,'left',39)
+          txt(c,detail,x+w/2-10,135,13,alert?'#ffe4b7':gold,null,'right',w-84)
+        }
+        nav(75,148,'外城',s.raid?'敌 '+s.raid.left:approaching?approaching+'秒来袭':damaged?damaged+'处损坏':'建设',warning)
+        nav(217,133,'冬河',fed>0?'饱腹':hungry?'饥饿':s.stock.fish?s.stock.fish+' 鱼':'捕鱼',hungry)
+        nav(358,146,'城务',rescue||role+' '+grade(s.residents+s.home))
+        path(c,[12,126,22,124,32,126,31,137,28,142,22,146,16,142,13,137],'#7d2e20','#ddbc73',1.4)
+        path(c,[22,126,30,127,29,137,26,141,22,144],'#55221b')
+        line(c,22,127,22,142,gold,1.6);line(c,16,132,28,132,gold,1.6)
+        for(const y of [130,135,140]){
+          c.beginPath();c.moveTo(160,y);c.bezierCurveTo(167,y-7,174,y+6,182,y-2);Art.fill(c,null,'#c2d1cf',1.6)
+        }
+        path(c,[298,129,307,122,317,129],gold)
+        for(const x of [300,307,314])line(c,x,132,x,140,gold,2.6)
+        line(c,298,143,317,143,gold,2)
+      }
+      const y=s.map?134:171
+      const width=331/shown.length
+      badge(c,216,y,430,30,'#27241fed','#79603f')
       shown.forEach((q,i)=>{
-        const x=14+(i+.5)*width
+        const x=4+(i+.5)*width
         const name=q.name==='存应急柴'?'存柴':q.name
-        const val=progress(q)
-        txt(c,name+' '+val,x,133,shown.length>3?12:13.5,q.done?'#14785b':col,null,'center',width-7)
-        if(i)line(c,x-width/2,127,x-width/2,141,'#afc9d8',1)
+        txt(c,name+' '+progress(q),x,y-1,shown.length>3?12:14,q.done?'#b4c795':'#f2e6cc',null,'center',width-7)
+        if(i)line(c,x-width/2,y-7,x-width/2,y+7,'#977848',1)
       })
-      badge(c,372,134,92,28,'#173d5ceb','#fff',13)
-      star(c,342,134,8,s.elapsed<=spec.par+1e-6?'#ffdf4d':'#b3ccdd','#80613f',1.1)
-      txt(c,Math.floor(s.elapsed)+'/'+spec.par+'秒',381,133,12.5,'#fff',null,'center',62)
+      line(c,336,y-9,336,y+9,'#977848',1)
+      timer(c,352,y,6.7,s.elapsed<=spec.par+1e-6?gold:'#9d9685')
+      txt(c,Math.floor(s.elapsed)+'/'+spec.par+'秒',393,y-1,13,gold,null,'center',61)
       if(s.map){
         const ext=Math.round(fullWidth(s))
         if(all.length>4) {
           const additional=sorted.slice(4).map(q=>q.name+' '+progress(q)).join('　')
-          badge(c,166,167,304,26,'#ebf9fff5','#fff',13)
+          badge(c,166,167,304,26,'#eadab5f5','#fff',13)
           txt(c,additional,166,166,13,col,null,'center',292)
-          badge(c,372,167,92,26,'#22587bec','#fff',13)
+          badge(c,372,167,92,26,'#2c3335ec','#fff',13)
           txt(c,'全图 · 暂停',372,166,12,'#fff')
         }else{
-          badge(c,216,169,284,28,'#1a4668f7','#d8f3ff',13)
-          txt(c,'全图 · 宽 '+ext+'　营地 '+grade(s.residents+s.home)+' 人　已暂停',216,168,13,'#d8f5ff',null,'center',268)
+          badge(c,216,169,284,28,'#1e2425f7','#a48955',13)
+          txt(c,'全图 · 宽 '+ext+'　营地 '+grade(s.residents+s.home)+' 人　已暂停',216,168,13,'#f9eaca',null,'center',268)
         }
         return
       }
-      if(!s.level&&!s.residents&&!s.journey.resumed)return
-      const residents=s.residents+s.home
-      const title=s.journey.resumed&&!s.started?'续玩':s.journey.replay?'练习':!s.started&&s.journey.inherited?'接续':'营地'
-      const badges=[title+' '+grade(residents)+' 人']
-      if(s.daily.grace>0)badges.push('保温 '+Math.ceil(s.daily.grace)+'秒')
-      else if(!s.started&&s.journey.inherited)badges.push('新宽度 '+Math.round(fullWidth(s)))
-      const active=buffText(s)
-      if(active.length)badges.push(...active)
-      if(all.length>4)badges.push('目标 '+(all.length-pending.length)+'/'+all.length)
-      const estimate=badges.map(str=>Math.min(103,Math.ceil(str.length*11.8)+19))
-      const k=Math.min(1,400/(estimate.reduce((a,b)=>a+b,0)+badges.length*5))
-      let cursor=14
-      badges.forEach((str,i)=>{
-        const width=estimate[i]*k
-        const bg=i===0?'#113652e8':i===1&&s.daily.grace>0?'#b6481df0':'#205660e8'
-        badge(c,cursor+width/2,166,width,23,bg,'#e9fafdbc',10)
-        txt(c,str,cursor+width/2,165,12,'#fff',null,'center',width-8)
-        cursor+=width+5
-      })
     }
 
-    function serviceIcon(c,x,y,type,r) {
-      c.save();c.translate(x,y);c.scale(r/20,r/20)
-      if(type==='fire')flame(c,0,0,1)
-      if(type==='store'){
-        for(const [xx,yy] of [[-6,4],[6,4],[0,-6]])logIcon(c,xx,yy,.64)
-      }
-      if(type==='mill'){
-        rect(c,-15,-5,26,8,3,'#ef9a36','#673116',1.6)
-        for(const dx of [-9,7])line(c,dx,1,dx+2,8,'#622e21',2.6)
-        line(c,-15,9,11,9,'#bde4fd',3.6)
-        line(c,11,9,16,5,'#bde4fd',3.6)
-        line(c,10,-5,17,-14,'#ffba5d',3)
-        rect(c,10,-15,10,3,1.5,'#ffdc72')
-      }
-      if(type==='hut'){
-        for(const i of [-6,1,8]){
-          c.beginPath();c.moveTo(i,-5);c.bezierCurveTo(i+5,-9,i-3,-10,i,-15)
-          c.strokeStyle='#fff9d9';c.lineWidth=2;c.stroke()
-        }
-        c.beginPath();c.arc(0,-1,14,0,PI);Art.fill(c,'#ff7043','#943721',1.5)
-        oval(c,0,-1,14.5,3.8,'#ffd676','#fff0b7',1.6)
-        rect(c,-6,10,12,3.4,1.5,'#ffeab0')
-      }
-      if(type==='beacon'){
-        for(const d of [-1,1]){
-          line(c,5*d,0,9*d,14,'#ffcd63',3)
-          line(c,12*d,-7,17*d,-9,'#ffdc6a',2)
-          line(c,12*d,-2,17*d,0,'#ffdc6a',2)
-        }
-        rect(c,-7,-10,14,12,3,'#ffeb71','#f18a32',2)
-        path(c,[-10,-9,0,-17,10,-9],'#ff6843')
-        line(c,-6,7,6,7,'#fff',2)
-      }
-      c.restore()
+    function serviceIcon(c,x,y,type,r){
+      const index={fire:0,store:1,hut:2,mill:3,beacon:7}[type]
+      if(!FrostView.stamp(c,'camp',index,x,y,r*2.35))txt(c,names[type][0],x,y,r,'#eed192')
     }
 
     function panel(c) {
@@ -1320,16 +1508,16 @@ const FrostCamp = (() => {
       const type=b.type, max=stationMax(s,b), price=servicePrice(s,type)
       const need=stationCost(s,b)
       const level=b.level
-      const palette={mill:'#2673a5',hut:'#bb5f38',store:'#875638',beacon:'#524492'}
+      const palette={mill:'#384347',hut:'#613824',store:'#5c442e',beacon:'#3c3933'}
       const available=jobDone(s,b)?'': '本关目标'
-      c.fillStyle='#092f4c45';c.fillRect(0,150,432,650)
-      badge(c,216,566,401,292,'#123b59fb','#deeeff',23)
-      rect(c,23,429,386,69,16,palette[type])
-      dot(c,60,463,25,'#122b45ba','#fff7ce',1.8)
+      c.fillStyle='#120e0c70';c.fillRect(0,150,432,650)
+      badge(c,216,566,401,292,'#191f21fc','#c0a16c',23)
+      rect(c,23,429,386,69,0,palette[type])
+      dot(c,60,463,25,'#130e09ba','#fff7ce',1.8)
       serviceIcon(c,60,463,type,18)
       txt(c,names[type]+' · '+level+' 级',98,450,20,'#fff',null,'left',228)
       txt(c,passive(type,level),98,477,13,'#fff8d7',null,'left',262)
-      dot(c,384,450,14,'#102f49ae')
+      dot(c,384,450,14,'#20150eae')
       line(c,379,445,389,455,'#fff',2.5);line(c,389,445,379,455,'#fff',2.5)
       const left=32,right=395
       txt(c,serviceNames[type],left,521,17,'#ffdd66',null,'left')
@@ -1412,7 +1600,7 @@ const FrostCamp = (() => {
           star(c,x+9,y-11,6.4,'#ffe541','#a55717',1)
         }
         dot(c,x,y,r,'#fff9ed','#b43353',2)
-        heart(c,x,y,compact?.9:1.15)
+        rescueMark(c,x,y,compact?.9:1.15)
         if(!onlyPins){
           const bx=clamp(x,39,393)
           badge(c,bx,y+21,62,18,'#70273def','#ffede8',9)
@@ -1430,7 +1618,7 @@ const FrostCamp = (() => {
         const need=!fire&&(!stationDone(s,b)||!jobDone(s,b))
         const line=fire?'回营':!b.ready?'建'+names[b.type]:names[b.type]
         const sub=fire?s.rank+' 级炉':!b.ready?b.cost+' 木':!stationDone(s,b)?'待升级':!servicePrice(s,b.type)?'免费使用':!jobDone(s,b)?serviceNames[b.type]:grade(b.level)+' 级'
-        badge(c,x,y,w,43,fire?'#9c431bfa':need?'#24669cf5':'#194865fa',need?'#ffdb56':'#edfbff',11)
+        badge(c,x,y,w,43,fire?'#833727fa':need?'#554128f5':'#263134fa',need?'#ffdb56':'#edfbff',11)
         txt(c,line,x,y-10,13,'#fff',null,'center',w-6)
         txt(c,sub,x,y+9,12,need?'#ffdf70':'#d7efff',null,'center',w-5)
       }
@@ -1438,17 +1626,17 @@ const FrostCamp = (() => {
       if(shortcuts.length){
         for(const {n,x,y,w} of shortcuts){
           const tree=n.kind==='tree'
-          badge(c,x,y,w,35,tree?'#225d4efa':'#70273df5','#fffee8',12)
+          badge(c,x,y,w,35,tree?'#2d382afa':'#5c2319f5','#fffee8',12)
           if(tree)logIcon(c,x-w*.34,y,.67)
-          else heart(c,x-w*.34,y,.76)
+          else rescueMark(c,x-w*.34,y,.76)
           const text=tree?'采木 ×'+n.left:n.name+' '+rescueCost(s,n)+'木'
           txt(c,text,x+9,y-1,13,'#fff',null,'center',w-23)
         }
         return
       }
       const title=front?.hidden?'旅人被雾遮住了，点下方信标引路':
-          front?'点红心去营救 · 金星是新区域的旅人':'点地图选目的地，或点下方设施'
-      badge(c,216,695,340,34,'#14344cf5','#f4fbff',15)
+          front?'点旗帜去营救 · 金星是新区域的旅人':'点地图选目的地，或点下方设施'
+      badge(c,216,695,340,34,'#1d2424f5','#f4fbff',15)
       txt(c,title,216,694,14,'#fff',null,'center',322)
     }
 
@@ -1458,7 +1646,7 @@ const FrostCamp = (() => {
       const visible=(q,d=0)=>q.x>=-d&&q.x<=432+d&&q.y>152-d&&q.y<679+d
       const clampX=(q,d)=>clamp(q.x,d+4,428-d)
       // 俯视图切回近景的途中保留场景本身，等指示牌之间拉开距离再显示。
-      if(s.camera.zoom<.72)return
+      if(s.camera.zoom<.58)return
       // Keep the progress meter clear of the clickable price tags. The
       // buildings and their touch targets stay fixed while the hero works.
       const taken=[]
@@ -1470,9 +1658,10 @@ const FrostCamp = (() => {
       for(const n of s.trees) {
         const q=point(n,14)
         if(!visible(q))continue
+        if(n.left&&n!==aim&&p.goal?.node!==n)continue
         const {x,y}=reserve(n)
         const bright=aim===n && !p.busy
-        badge(c,x,y,43,22,bright?'#ffea7e':'#f4fbfff0',bright?'#d38b2e':'#699abe',10)
+        badge(c,x,y,43,22,bright?'#efcf85':'#eee1bcf0',bright?'#87632d':'#976b40',10)
         if(n.left) {
           logIcon(c,x-9,y,.69)
           txt(c,n.left,x+9,y-.5,14,'#633b24')
@@ -1485,13 +1674,13 @@ const FrostCamp = (() => {
         const q=point(n)
         if(!visible(q))continue
         const {x,y}=reserve(n)
-        badge(c,x,y,68,25,'#fff7f5','#f36b79')
-        heart(c,x-21,y,.84)
+        badge(c,x,y,68,25,'#ead8b7','#8b5c33')
+        rescueMark(c,x-21,y,.84)
         logIcon(c,x,y,.74)
         txt(c,rescueCost(s,n),x+20,y,15,'#813343')
         const yy=clamp(q.y+15,190,663)
         taken.push({x,y:yy,w:36,h:9})
-        txt(c,n.name,x,yy,13,'#fff','#375271')
+        txt(c,n.name,x,yy,13,'#fff','#322a20')
         if(n.frontier&&s.level>0)star(c,x-23,yy,7,'#ffe53b','#86551c',1.5)
       }
       for(const n of s.sites) {
@@ -1500,33 +1689,25 @@ const FrostCamp = (() => {
         const {x,y}=reserve(n)
         if(n.ready) {
           const up=!stationDone(s,n),need=!jobDone(s,n)
-          const text=names[n.type]+grade(n.level)+' · '+(up?'升级':!servicePrice(s,n.type)?'免费':serviceShort[n.type])
-          badge(c,x,y,89,24,up||need?'#204e7afa':'#1b665df3',up||need?'#ffe25b':'#dcfff7')
-          txt(c,text,x,y-1,13,up||need?'#ffe878':'#fff',null,'center',80)
+          const text=names[n.type]+(up?' ↑':need?' · '+serviceShort[n.type]:' '+grade(n.level))
+          badge(c,x,y,need&&!up?84:59,22,up||need?'#382e20f5':'#222c27ef',up||need?'#be9659':'#a99870')
+          txt(c,text,x,y-1,13,up||need?'#edd196':'#fff',null,'center',80)
         } else {
-          badge(c,x,y,66,43,'#235182e6','#fff',11)
+          badge(c,x,y,66,43,'#292d2bef','#fff',11)
           txt(c,names[n.type],x,y-10,14,'#fff')
           logIcon(c,x-10,y+10,.76)
-          txt(c,stationCost(s,n),x+10,y+10,15,paid(s,stationCost(s,n))?'#a7ffa5':'#ffdf86')
+          txt(c,stationCost(s,n),x+10,y+10,15,paid(s,stationCost(s,n))?'#c8d7a7':'#ede2b5')
         }
       }
       const f=point(s.fire)
       if(visible(f)) {
         const {x:lx,y:ly}=reserve(s.fire)
-        badge(c,lx,ly,58,23,s.heat<30?'#bb402b':'#603619f2','#ffd692')
+        badge(c,lx,ly,58,23,s.heat<30?'#842d20':'#38291ef2','#c69857')
         flame(c,lx-18,ly-.4,.48)
         txt(c,s.rank+' 级',lx+8,ly-.5,13.5,'#fff4bd')
       }
-      if(!s.started&&s.canPreview&&!s.panel) {
-        const x=hero.x+32,y=hero.y-44
-        dot(c,x,y,12,'#183c5ccf','#fff',1.7)
-        dot(c,x-1,y-1,5,null,'#fff',1.9)
-        line(c,x+2.6,y+2.6,x+6.5,y+6.5,'#fff',2.3)
-        line(c,x-3,y-1,x+1,y-1,'#fff',1.1)
-        line(c,x-1,y-3,x-1,y+1,'#fff',1.1)
-      }
       if(p.walking || p.busy) {
-        const tx=clamp(hero.x,30,402),ty=clamp(hero.y-Math.max(85,41+p.load*8),190,664)
+        const tx=clamp(hero.x,30,402),ty=clamp(hero.y-Math.max(85,41+p.load*8)*s.camera.zoom,190,664)
         const w=p.busy?28:13,h=p.busy?10:15
         const free=(x,y)=>taken.every(a=>Math.abs(a.x-x)>=a.w+w||Math.abs(a.y-y)>=a.h+h)
         let x=tx,y=ty
@@ -1545,29 +1726,25 @@ const FrostCamp = (() => {
           }
         }
         if(p.busy) {
-          badge(c,x,y,50,13,'#f8fbff','#306585',7)
-          bar(c,x-25,y-6.5,50,13,p.progress,'#62e680','#1c425b')
+          badge(c,x,y,50,13,'#dcd6bb','#4e422e',7)
+          bar(c,x-25,y-6.5,50,13,p.progress,'#b4bd81','#20251c')
         } else pin(c,x,y,t,false)
       }
       if(aim && guide && !p.busy) {
         const {x,y}=point(aim),kind=aim.kind
-        const offset={tree:80,guest:87,fire:117,site:38}[kind]||0
+        const offset=({tree:89,guest:104,fire:126,site:54}[kind]||0)*s.camera.zoom
         if(y-offset>=183)pin(c,x,y-offset,t,true)
-        if(s.level===0) {
-          const side=x>314?-1:1
-          Art.hand(c,x+side*15,y-(kind==='fire'?31:22)+Math.sin(t*4)*4,side*.33,.87)
-        }
       }
       for(const g of s.guests)if(g.saved&&g.pop){
         const q=point(g,-51-(1-g.pop)*20)
-        heart(c,q.x,q.y,.8+g.pop*.5)
+        rescueMark(c,q.x,q.y,.8+g.pop*.5)
       }
       for(const m of s.messages) {
         const q=point(m,-(s.reduced?8:m.time*54))
         if(!visible(q,43))continue
         const d=Math.min(195,m.label.length*m.size*.48)
         c.globalAlpha=clamp((1.1-m.time)*3,0,1)
-        txt(c,m.label,clampX(q,d),clamp(q.y,188,661),m.size,m.color,'#213f58')
+        txt(c,m.label,clampX(q,d),clamp(q.y,188,661),m.size,m.color,'#282118')
       }
       c.globalAlpha=1
       const pointer=direction(s)
@@ -1575,10 +1752,10 @@ const FrostCamp = (() => {
         const {x,y,angle,name}=pointer
         const side=Math.cos(angle)<-.1?-1:1
         const rescue=pointer.n.kind==='guest'
-        badge(c,x,y,76,33,rescue?'#793448f8':'#133d5af5',rescue?'#ffe1dc':'#ffe355',16)
+        badge(c,x,y,76,33,rescue?'#671e18f8':'#28271df5',rescue?'#ffe1dc':'#ffe355',16)
         if(rescue){
           const center=x-side*11
-          heart(c,center-15,y,.78)
+          rescueMark(c,center-15,y,.78)
           logIcon(c,center+1,y,.52)
           txt(c,rescueCost(s,pointer.n),center+14,y-1,14,'#fff')
         }else txt(c,name,x-side*11,y-1,14,'#fff',null,'center',45)
@@ -1599,6 +1776,8 @@ const FrostCamp = (() => {
       else if(s.flag>0)text=s.say
       else if(!s.started)text=spec.intro
       else if(low && job!=='feed')text=p.load?'炉温告急，点「救火」带柴回营':'炉温告急！采一根木材就能回营'
+      else if(s.raid&&!p.goal)text='外城遇袭！点「外城」布防，按住敌人还击'
+      else if(s.elapsed>=35&&s.daily.fedUntil<=s.elapsed&&!p.goal&&s.quiet>2)text='饥饿让散热加快 15%，去冬河捕鱼开饭'
       else if(s.help>0)text=suggest
       else if(job==='feed')text='正在回营添柴 · 1 根木材可补 '+fuelGain(s)+' 炉温'
       else if(job==='return')text='正在返回营地 · 到达后可点设施使用或升级'
@@ -1610,10 +1789,18 @@ const FrostCamp = (() => {
       else if(job==='tree')text='自动采木中 · 想出发就点下一个目标'
       else if(inIce(s,p)&&!s.stock.sled)text='冰面上行动减慢，去工坊造雪橇可防滑'
       else text=suggest
+      const status=buffText(s)
+      if(s.daily.boost)status.unshift('鼓风')
+      if(status.length&&!s.done){
+        const str=status.join(' · ')
+        const span=Math.min(398,22+str.length*11)
+        badge(c,216,661,span,21,'#28312af0','#a8a98d',10)
+        txt(c,str,216,660,12,'#fff',null,'center',span-10)
+      }
       const danger=(low&&s.started&&!s.done)
-      const width=clamp(32+text.length*15.5,206,403)
-      badge(c,216,696,width,35,danger?'#b53321ed':'#14344cec',danger?'#ffd182':'#f0fcff',16)
-      txt(c,text,216,695,15,danger?'#fff2c9':'#fff',null,'center',width-20)
+      const width=430
+      badge(c,216,696,width,42,danger?'#742317f5':'#171b1bf5',danger?'#d4ad6a':'#a48a56')
+      txt(c,text,216,695,15,danger?'#fff2c9':'#f1e1bd',null,'center',width-20)
       if(s.started && s.heat<30 && !s.done) {
         const fade=clamp((32-s.heat)/35,.15,.88)*(s.reduced?.7:.85+.15*Math.sin(t*5))
         c.globalAlpha=fade
@@ -1625,6 +1812,7 @@ const FrostCamp = (() => {
 
     return (c,t,goal,guide,suggest)=>{
       if(s.reduced)t=0
+      if(s.area!=='camp'){top(c,t);return}
       const v=s.weather
       if(v>.01){
         c.fillStyle='rgba(132,181,222,'+(v*.27)+')'
@@ -1639,12 +1827,15 @@ const FrostCamp = (() => {
       }
       if(s.album){
         const idx=s.album.pose,[title,tip]=poses[idx]
-        badge(c,216,110,194,51,'#14344ced','#fff',21)
+        badge(c,216,110,194,51,'#282319f2','#c4a064')
         txt(c,title,216,109,23)
-        for(let j=0;j<poses.length;j++)dot(c,166+j*20,156,5,j===idx?'#ffd948':'#ffffffc4','#2d5879',1.25)
-        badge(c,216,643,Math.min(401,tip.length*16+44),38,'#153b5be8','#fff',16)
+        for(let j=0;j<poses.length;j++){
+          const x=166+j*20
+          path(c,[x-5,156,x,151,x+5,156,x,161],j===idx?'#edbb65':'#38362f','#624624',1.25)
+        }
+        badge(c,216,643,Math.min(401,tip.length*16+44),38,'#1e2527f5','#c4a064')
         txt(c,tip,216,642,16,'#fff',null,'center',376)
-        txt(c,'左右拖动转身 · 展示时炉火不会熄灭',216,692,14,'#fff','#224563')
+        txt(c,'左右拖动转身 · 展示时炉火不会熄灭',216,692,14,'#fbefd6','#352e24')
         return
       }
       if(s.map)mapLabels(c,t,goal)
@@ -1658,11 +1849,11 @@ const FrostCamp = (() => {
 })()
 
 Game.start({
-  title:'雪原守夜人',
+  title:'长冬炉城',
   levels:FrostLevels,
   endless:FrostEndless,
   journey:typeof FrostJourney==='undefined'?null:FrostJourney,
-  help:'点松树采木，点人营救，点虚线框建造。已建建筑可使用或升级。点全图选远处目标，点炉温条回营。\n方向键或 WASD 移动，F 添柴，E 升炉，M 全图，C 回营。点建筑后按 B 使用，U 升级，X 返回。\n炉温归零后有 3.5 秒补救。按时完成、结算炉温至少 50 各多一星。3D 模式开场点蓝衣人看动作。',
+  help:'点外城建造，点工事修墙，点击或按住敌人守城。冬河点鱼群抛竿，绿区收线。开饭可恢复炉温和增强守卫。T 外城，L 捕鱼，X 回营。\n点城务或按 N 派工、调炉、查看委托，点目标出发。点松树采木，点人营救，点虚线框建造。已建建筑可使用或升级。点全图选远处目标，点炉温条回营。\n方向键或 WASD 移动，F 添柴，E 升炉，M 全图，C 回营。点建筑后按 B 使用，U 升级，X 返回。\n炉温归零后有 3.5 秒补救。按时完成、结算炉温至少 50 各多一星。3D 模式开场点伐木人看动作。',
   assist:'缓速保暖',
   assistHelp:'开启后炉温消耗减慢 40%，余烬可坚持 6 秒。',
   create:FrostCamp.create

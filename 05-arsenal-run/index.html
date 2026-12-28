@@ -6,20 +6,26 @@
 <meta name="theme-color" content="#352947">
 <title>火力突围 · 组队抗尸潮</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23352947'/%3E%3Cpath d='M24 16L49 32 24 48Z' fill='%23ff6630'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="./style.css">
-<script defer src="./arcade.js"></script>
-<script defer src="./three.js"></script>
-<script defer src="./gunfx.js"></script>
-<script defer src="./weapons.js"></script>
-<script defer src="./armory.js"></script>
-<script defer src="./hero-art.js"></script>
-<script defer src="./sculpt.js"></script>
-<script defer src="./humans.js"></script>
-<script defer src="./mini3d.js"></script>
-<script defer src="./front.js"></script>
-<script defer src="./campaign.js"></script>
-<script defer src="./levels.js"></script>
-<script defer src="./game.js"></script>
+<link rel="stylesheet" href="./style.css?v=f16bdb2d">
+<template id="atlases">
+<script data-batch="0" data-atlas="combat" fetchpriority="low" src="./hero-art-combat.js?v=2a7df9a6"></script>
+<script data-batch="1" data-atlas="portrait" fetchpriority="low" src="./hero-art-portrait.js?v=c2ae1025"></script>
+<script data-batch="1" data-atlas="infected" fetchpriority="low" src="./hero-art-infected.js?v=fc73e0b1"></script>
+<script data-batch="2" data-atlas="attire" fetchpriority="low" src="./hero-art-attire.js?v=7a72a9f6"></script>
+<script data-batch="2" data-atlas="attireBack" fetchpriority="low" src="./hero-art-attireBack.js?v=a12ab345"></script>
+</template>
+<script defer src="./arcade.js?v=9438f595"></script>
+<script defer src="./three.js?v=cca54e24"></script>
+<script defer src="./gunfx.js?v=1695491"></script>
+<script defer src="./weapons.js?v=7433c5ed"></script>
+<template id="load-armory"><script defer src="./armory.js?v=de03f9a3"></script></template>
+<script defer src="./sculpt.js?v=32b718b5"></script>
+<script defer src="./humans.js?v=c7a08db"></script>
+<script defer src="./mini3d.js?v=703800f6"></script>
+<script defer src="./front.js?v=2a8b523f"></script>
+<script defer src="./campaign.js?v=346ee797"></script>
+<script defer src="./levels.js?v=a1178dbd"></script>
+<script defer src="./game.js?v=ba13f5f6"></script>
 </head>
 <body style="--theme:#ff6630;--ink:#352947" data-id="05">
 <main id="stage">

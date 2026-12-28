@@ -8,6 +8,18 @@
  * start 供没有前置存档的直达局使用，连续旅程的树桩、仓储、居民和等级由存档接续。
  */
 const FrostMap = (() => {
+  // 冬河横穿整片雪原。冰沿可以走，水面只允许沿木桥通行。
+  const river={north:558,south:586,span:300,origin:144,half:17}
+  const bridgeAt=x=>river.origin+Math.round((x-river.origin)/river.span)*river.span
+  function bridges(bounds){
+    const decks=[]
+    for(let x=bridgeAt(bounds.left);x<bounds.right+river.half;x+=river.span)
+      if(x>bounds.left-river.half)decks.push(x)
+    return decks
+  }
+  function inRiver({x,y}){
+    return y>river.north&&y<river.south&&Math.abs(x-bridgeAt(x))>river.half
+  }
   const hearth=[224,429], spawn=[208,537]
   const plots=[
     [101,289,'hut',4],
@@ -28,44 +40,52 @@ const FrostMap = (() => {
 
   // 每一次扩界都保留前夜的林地和设施，再加入一处林地与一批当晚的求救信号。
   // 建筑列按 暖屋／工坊／柴仓／信标 排列，晋级不挪动地基。
+  // 可选委托 [说明，统计项，目标数，限时秒数]，达成后在过夜时多带走一根木材。
   const chapters=[
     {
+      commission:['亲手添柴两次','fed',2],
       title:'第一束火',temp:-12,heat:54,loss:1.15,rank:1,feed:1,par:24,sky:'sun',
       buildings:[],guest:[[329,279,2,'阿芒']],
-      intro:'点发光的松树，走近就会自动伐木',outro:'我来帮你照看炉火。'
+      intro:'点金标松树，走近后自动伐木',outro:'我来帮你照看炉火。'
     },
     {
+      commission:['让备料岗送来木材','timber',1],
       title:'开门迎客',temp:-15,heat:64,loss:1.52,rank:1,par:33,sky:'sun',
       buildings:[1],task:{hut:1},pine:[397,594,6],
       guest:[[382,193,2,'冬青']],
-      intro:'备 4 木建暖屋，再点暖屋煮一锅热汤',outro:'我把第一碗汤留给你。'
+      intro:'备 4 木建暖屋，城务厅可派一人备料',outro:'我把第一碗汤留给你。'
     },
     {
+      commission:['让伙房送出热汤','meals',1],
       title:'第一架雪橇',temp:-18,heat:67,loss:1.88,rank:2,par:45,sky:'blush',
       buildings:[1,1],task:{mill:1},pine:[51,172,6],
       guest:[[434,224,2,'阿栗']],
-      intro:'盖工坊，装好雪橇再去东边接人',outro:'回来的路，坐雪橇快多了！'
+      intro:'建工坊造雪橇，冬河捕到的鱼可以开饭',outro:'回来的路，坐雪橇快多了！'
     },
     {
+      commission:['首场暴雪前添柴','fed',2,14],
       title:'西岭风口',temp:-23,heat:66,loss:2.35,rank:2,hold:26,par:45,sky:'haze',
       buildings:[2,1],task:{hut:1},pine:[-25,474,6],
       guest:[[-32,255,2,'果果'],[303,203,2,'阿栎']],storm:[[14,12],[52,10]],
-      intro:'扩建暖屋，喝过热汤再迎第一场暴雪',outro:'窗框扎实了，风雪也钻不进屋。'
+      intro:'先采木，去外城建箭楼，守住第一波来敌',outro:'窗框扎实了，风雪也钻不进屋。'
     },
     {
+      commission:['首场暴雪前存柴','store',1,17],
       title:'山脚柴仓',temp:-25,heat:65,loss:2.66,rank:2,par:43,sky:'sun',
       buildings:[2,1,1],task:{store:1},pine:[273,740,7],
       guest:[[216,103,2,'栗子'],[466,429,2,'阿桑']],storm:[[17,10],[45,11]],
-      intro:'搭好柴仓，存一份救急的柴再出发',outro:'风雪来时，仓里总有一捆干柴。'
+      intro:'在外城修墙阻敌，回营建柴仓备好应急柴',outro:'风雪来时，仓里总有一捆干柴。'
     },
     {
+      commission:['首场暴雪前点灯','beacon',1,15],
       title:'雾岭灯火',temp:-29,heat:69,loss:3.05,rank:3,par:58,sky:'dusk',
       buildings:[2,1,1,1],task:{beacon:1},pine:[515,529,7],
       guest:[[506,73,3,'雁子',true],[-59,353,2,'椰子'],[37,669,2,'阿遥']],
       storm:[[15,9],[37,10],[65,11]],
-      intro:'在南坡立信标，点亮它找到雾里的伙伴',outro:'雾那么大，还好有你们的灯。'
+      intro:'点亮信标接人，外城的南门开工前先修南墙',outro:'雾那么大，还好有你们的灯。'
     },
     {
+      commission:['乘雪橇救人','sledRescue',2],
       title:'冻河驿路',temp:-31,heat:71,loss:3.35,rank:3,par:52,sky:'haze',
       buildings:[2,2,1,1],task:{mill:1,hut:1},pine:[-109,687,7],
       guest:[[535,813,3,'大川'],[231,100,3,'阿枫']],
@@ -73,6 +93,7 @@ const FrostMap = (() => {
       intro:'装好雪橇，到东南冰河对岸接人',outro:'冰河上也跑出了第一条车辙。'
     },
     {
+      commission:['用热汤救人','soupRescue',3],
       title:'暖屋添床',temp:-34,heat:72,loss:3.65,rank:3,par:56,sky:'blush',
       buildings:[3,2,1,1],task:{hut:1},pine:[381,25,7],
       guest:[[-152,112,3,'林荫'],[456,289,2,'小云'],[450,770,3,'芽芽']],
@@ -80,6 +101,7 @@ const FrostMap = (() => {
       intro:'扩充暖屋，给三位新伙伴留好床铺',outro:'哪怕最冷的夜里，也能听见笑声了。'
     },
     {
+      commission:['灯火下迎接旅人归营','litHome',3],
       title:'北极星',temp:-36,heat:68,loss:3.92,rank:4,par:64,sky:'night',
       buildings:[3,2,1,2],task:{beacon:1},pine:[602,217,8],
       guest:[[211,-17,3,'半夏',true],[-149,555,3,'西米'],[549,691,3,'阿松',true]],
@@ -87,6 +109,7 @@ const FrostMap = (() => {
       intro:'升级并点亮信标，接回北方迷路的旅人',outro:'雪地里的光，一直照到了山那边。'
     },
     {
+      commission:['备料岗累计送木','timber',3],
       title:'余烬重燃',temp:-38,heat:26,wood:2,loss:4.17,rank:4,feed:1,par:61,sky:'dusk',
       buildings:[3,2,2,2],task:{store:1,hut:1},pine:[81,889,8],
       guest:[[644,380,3,'元宝'],[82,753,3,'小杉'],[-115,202,2,'青禾']],
@@ -94,6 +117,7 @@ const FrostMap = (() => {
       intro:'先给炉子添柴，再扩充柴仓和储备',outro:'从仓里翻出的干柴，救了大家一晚。'
     },
     {
+      commission:['给远行队备两份汤','meals',2],
       title:'白夜驿站',temp:-41,heat:76,loss:4.55,rank:4,par:73,sky:'haze',
       buildings:[3,3,2,2],task:{mill:1,beacon:1},pine:[-232,64,8],
       guest:[[375,933,3,'半月',true],[-193,307,2,'雪团'],[131,66,3,'橙子'],[514,659,3,'阿豆',true]],
@@ -101,6 +125,7 @@ const FrostMap = (() => {
       intro:'扩大工坊，用雪橇接回四位旅人',outro:'今晚我来修车，明早还能继续赶路。'
     },
     {
+      commission:['守夜结束前全员归营','home',4,55],
       title:'长夜尽头',temp:-45,heat:77,loss:4.93,rank:5,hold:55,par:83,sky:'night',
       buildings:[3,3,2,2],task:{mill:1,hut:1,beacon:1},pine:[691,735,8],
       guest:[[-272,539,3,'小麦'],[-64,-23,3,'青柚'],[510,102,3,'阿原',true],[434,893,3,'北北',true]],
@@ -123,6 +148,8 @@ const FrostMap = (() => {
     }
     const spec={
       task:{},feed:0,hold:0,storm:[],wood:0,...rules,
+      // 先熟悉救援，再在寒潮间歇迎敌。玩家也可以主动提前迎战。
+      raidAt:[0,0,0,11,16,19,14,16,15,18,18,22][index],
       ...common(index*30,pines,sites,guest,index===0?0:index<5?1:2),
       ice:copy([...permanentIce,...ice]),facilities,start
     }
@@ -204,7 +231,7 @@ const FrostMap = (() => {
     const e=reach(n),box=bounds(e),trees=pines.slice()
     for(const [required,x,y,size] of outlying)if(e>=required)trees.push([x,y,size])
     const occupied=[...trees,...plots,hearth,spawn]
-    const clear=(point,min=108)=>occupied.every(site=>distance(point,site)>=min)
+    const clear=(point,min=108)=>Math.abs(point[1]-572)>23&&occupied.every(site=>distance(point,site)>=min)
 
     // 最远的营救点沿新开雪线布置。给角色和触控保留 45 像素落脚区。
     // 特大地图只在东西两侧放远端营救点，另外的人分布在回营途中或营地近处。
@@ -262,12 +289,18 @@ const FrostMap = (() => {
     const start={rank:lastRank,buildings,residents,heat,wood}
     return {
       title,sky,temp,loss,heat,wood,rank:lastRank,facilities,task,start,
+      raidAt:rest?0:Math.min(24,Math.floor(par*.36)),
+      commission:route==='river'?['乘雪橇救人','sledRescue',2]:
+        route==='mist'?['灯火下迎接旅人归营','litHome',2]:
+        route==='convoy'?['用热汤救人','soupRescue',3]:
+        route==='ember'?['首场暴雪前添柴','fed',2,storm[0][0]]:
+        route==='watch'?['伙房累计送汤','meals',2]:['备料岗累计送木','timber',rest?1:2],
       feed,hold,par,storm,ice,intro,outro,route,
       ...common(e,trees,plots,guests,bonus)
     }
   }
 
-  return {levels,expedition}
+  return {levels,expedition,river,inRiver,bridgeAt,bridges}
 })()
 
 const FrostLevels=FrostMap.levels
